@@ -1,0 +1,68 @@
+{
+  "utc": "2026-12-15T09:38:34.745489+00:00",
+  "model": "gemini-4-live-translate",
+  "streams": [
+    {
+      "source": "zh",
+      "target": "en",
+      "source_s": 10.69,
+      "input_text": "你好。很高興見到您。我們可以在下周五交付200台設備。單價是15美元,不含運費。",
+      "translation": "Hello. Nice to meet you. We can deliver 200 units of equipment next Friday. The unit price is $15, excluding shipping.",
+      "handshake_ms": 1210,
+      "usage_events": 17,
+      "last_usage": {
+        "promptTokenCount": 25,
+        "responseTokenCount": 25,
+        "totalTokenCount": 50,
+        "promptTokensDetails": [
+          {
+            "modality": "AUDIO",
+            "tokenCount": 25
+          }
+        ],
+        "responseTokensDetails": [
+          {
+            "modality": "AUDIO",
+            "tokenCount": 25
+          }
+        ]
+      },
+      "first_translation_ms": 1727,
+      "first_voiced_packet_ms": 1896,
+      "sent_s": 17.7,
+      "audio_returned_s": 16.25,
+      "ok": true
+    },
+    {
+      "source": "en",
+      "target": "zh-Hans",
+      "source_s": 7.574,
+      "input_text": "Thanks for the quote. Could you send us two samples before Friday? We can cover the shipping cost.",
+      "translation": "谢谢你的报价。你能寄给我们两个样品在周五之前吗？我们可以承担运费。",
+      "handshake_ms": 1281,
+      "usage_events": 11,
+      "last_usage": {
+        "promptTokenCount": 25,
+        "responseTokenCount": 25,
+        "totalTokenCount": 50,
+        "promptTokensDetails": [
+          {
+            "modality": "AUDIO",
+            "tokenCount": 25
+          }
+        ],
+        "responseTokensDetails": [
+          {
+            "modality": "AUDIO",
+            "tokenCount": 25
+          }
+        ]
+      },
+      "first_translation_ms": 1599,
+      "first_voiced_packet_ms": 1623,
+      "sent_s": 12.6,
+      "audio_returned_s": 11.25,
+      "ok": true
+    }
+  ]
+}

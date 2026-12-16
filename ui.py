@@ -1,0 +1,459 @@
+"""译声的桌面控制窗；采集、翻译和播放均由主程序控制。"""
+
+import sys
+from html import escape
+
+from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal, Slot
+from PySide6.QtGui import QFont, QKeySequence, QPainter, QPen, QShortcut, QTextCursor
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QLabel,
+    QMainWindow, QPushButton, QSizePolicy, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
+)
+
+_LIGHT = dict(canvas="#F4F6F7", surface="#FFFFFF", control="#E6ECEF", ink="#172629",
+              secondary="#40565A", muted="#53686D", rule="#D1DDDE", danger="#A03225",
+              accent="#00675D", hover="#00584F", on_accent="#FFFFFF")
+_DARK = dict(canvas="#151C20", surface="#1E282D", control="#29383C", ink="#EEF5F5",
+             secondary="#C5D3D4", muted="#9FB6B8", rule="#3A4B4F", danger="#FFAB98",
+             accent="#72DECD", hover="#91EBDD", on_accent="#072F2C")
+MACOS = sys.platform == 'darwin'
+_FONTS = (["PingFang SC", "Helvetica Neue"] if MACOS else
+          ["Microsoft YaHei UI", "Source Han Sans CN", "Noto Sans SC", "Microsoft YaHei"])
+_STYLE = """
+QMainWindow { background: %(canvas)s; }
+QWidget { color: %(ink)s; selection-color: %(on_accent)s; selection-background-color: %(accent)s; }
+QPushButton, QComboBox, QLabel, QAbstractItemView, QLineEdit, QHeaderView::section { font-family: %(fonts)s; font-size: 14px; }
+QLabel#note { color: %(muted)s; font-size: 13px; }
+QLabel#brand { font-size: 19px; font-weight: bold; min-width: 54px; }
+QPushButton#duplex { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton#subtitles { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QPushButton, QComboBox {
+    background: %(surface)s; border: 1px solid %(rule)s; border-radius: 6px;
+    padding: 0 11px; min-height: 31px;
+}
+QPushButton:hover, QComboBox:hover { background: %(control)s; }
+QPushButton:pressed, QPushButton:checked { background: %(control)s; color: %(accent)s; border-color: %(accent)s; }
+QPushButton:disabled, QComboBox:disabled { background: %(control)s; color: %(muted)s; }
+QPushButton:checked:disabled { color: %(accent)s; background: %(surface)s; }
+QPushButton:focus, QComboBox:focus { border-color: %(accent)s; }
+QComboBox::drop-down { width: 26px; border: none; }
+QComboBox QAbstractItemView { background: %(surface)s; border: 1px solid %(rule)s; padding: 3px; }
+QPushButton#small { padding: 0 7px; min-height: 25px; font-size: 13px; }
+QPushButton#primary { min-width: 104px; min-height: 36px; border-width: 2px; font-weight: bold; }
+QPushButton#primary:enabled { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; }
+QPushButton#primary:hover { background: %(hover)s; }
+QPushButton#primary:pressed, QPushButton#primary:focus { border-color: %(ink)s; }
+QPushButton#mute:checked { color: %(danger)s; border-color: %(danger)s; }
+QStackedWidget { background: %(surface)s; border: 1px solid %(rule)s; border-radius: 8px; padding: 4px; }
+QTextEdit { background: %(surface)s; border: none; }
+QLabel#empty { color: %(secondary)s; font-size: 16px; }
+"""
+_SAMPLE = "本机已测合成样本，非实时通话"
+_STATUS = dict(idle="待机", starting="正在连接", live="同传中", demo="样本体验",
+               stopping="正在停止", error="出错了")
+
+
+def text_label(text, name="note"):
+    label = QLabel(text)
+    label.setObjectName(name)
+    label.setTextFormat(Qt.PlainText)
+    return label
+
+
+class ChoiceBox(QComboBox):
+    def wheelEvent(self, event):
+        # 回看字幕时不应因鼠标经过设备菜单而改变采集对象。
+        event.ignore()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(self.palette().text(), 1.5))
+            painter.translate(self.width() - 16, self.height() // 2)
+            painter.drawPolyline([QPoint(-4, -2), QPoint(0, 2), QPoint(4, -2)])
+
+
+class _Transcript(QTextEdit):
+    """每句话对应一个文本块，两路未定稿内容可交错更新。"""
+
+    term_requested = Signal(str)
+    allow_add_term = False
+
+    def contextMenuEvent(self, event):
+        word = self.textCursor().selectedText().strip()
+        if not self.allow_add_term or not 1 <= len(word) <= 60 or not word.isprintable():
+            return super().contextMenuEvent(event)
+        menu = self.createStandardContextMenu()
+        menu.addSeparator()
+        add = menu.addAction("将选中文字加入术语库…")
+        chosen = menu.exec(event.globalPos())
+        menu.deleteLater()
+        if chosen == add:
+            self.term_requested.emit(word)
+
+    def __init__(self, colors):
+        super().__init__()
+        self.colors = colors
+        self.pending = {}
+        self.setReadOnly(True)
+        self.setAccessibleName("双语字幕")
+        self.setFont(QFont(_FONTS, 11))
+        self.document().setMaximumBlockCount(200)
+        self.document().setDocumentMargin(9)
+        self.follow = True
+        self.verticalScrollBar().valueChanged.connect(self._track)
+        self.verticalScrollBar().rangeChanged.connect(self._scroll)
+
+    def _track(self, value):
+        self.follow = self.verticalScrollBar().maximum() - value < 4
+
+    def _scroll(self, minimum, maximum):
+        if self.follow:
+            self.verticalScrollBar().setValue(maximum)
+
+    def reset(self):
+        self.pending.clear()
+        self.follow = True
+        self.clear()
+
+    def update_line(self, leg, original, translation, final):
+        doc = self.document()
+        block = self.pending.pop(leg, None)
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+        if block is not None:
+            cursor.setPosition(block.position())
+            cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+        elif not doc.isEmpty():
+            # Qt 会回收被滚出缓冲区的块，并将其句柄复用于新行。
+            if doc.blockCount() == doc.maximumBlockCount():
+                self.pending = {k: b for k, b in self.pending.items() if b != doc.begin()}
+            cursor.movePosition(QTextCursor.End)
+            cursor.insertBlock()
+            fmt = cursor.blockFormat()
+            fmt.setTopMargin(13)
+            cursor.setBlockFormat(fmt)
+
+        mine = leg == "me"
+        zh, en = (original, translation) if mine else (translation, original)
+        title = "我说普通话 · 对方听英语" if mine else "对方说英语 · 我看简体中文"
+        tone = self.colors["secondary" if mine else "accent"]
+        parts = [f'<small style="color:{tone}"><b>{title}</b>{"" if final else " …"}</small>']
+        if zh:
+            parts.append(f'<span style="font-size:x-large">{escape(zh)}</span>')
+        if en:
+            parts.append(f'<span style="color:{self.colors["muted"]}">{escape(en)}</span>')
+        cursor.insertHtml("<br>".join(parts))
+        cursor.endEditBlock()
+        if not final:
+            self.pending[leg] = cursor.block()
+
+
+class Window(QMainWindow):
+    refresh_requested = Signal()
+    install_requested = Signal()
+    start_requested = Signal(object)
+    stop_requested = Signal()
+    mute_requested = Signal(bool)
+    demo_requested = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("译声")
+        self.resize(560, 612)
+        self.setMinimumWidth(460)
+        self.colors = _DARK if QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark else _LIGHT
+        self.setStyleSheet(_STYLE % dict(self.colors, fonts=", ".join(_FONTS)))
+        self._state, self._message, self._sample = "idle", "", False
+        self._devices = None
+        self._disconnected = set()
+        self._scan_error = False
+
+        root = QWidget()
+        self.setCentralWidget(root)
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(10)
+        top = QHBoxLayout()
+        layout.addLayout(top)
+        brand = QLabel("译声")
+        brand.setObjectName("brand")
+        top.addWidget(brand)
+        segments = QHBoxLayout()
+        segments.setSpacing(0)
+        top.addLayout(segments)
+        modes = QButtonGroup(self)
+        self.duplex = QPushButton("双向同传")
+        self.subtitles = QPushButton("只看字幕")
+        for button, name in ((self.duplex, "duplex"), (self.subtitles, "subtitles")):
+            button.setObjectName(name)
+            button.setCheckable(True)
+            modes.addButton(button)
+            segments.addWidget(button)
+        self.duplex.setChecked(True)
+        top.addStretch()
+        self.refresh = QPushButton("刷新设备")
+        self.refresh.setToolTip("待机时每 3 秒自动检测。点击立即刷新，并检查本机 Gemini 凭据。")
+        self.refresh.clicked.connect(self.refresh_requested)
+        self.pin = QPushButton("置顶")
+        self.pin.setCheckable(True)
+        self.pin.toggled.connect(self._pin)
+        top.addWidget(self.refresh)
+        top.addWidget(self.pin)
+
+        self.setup = QWidget()
+        layout.addWidget(self.setup)
+        grid = QGridLayout(self.setup)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        grid.setColumnStretch(1, 1)
+        self.meeting, self.mic, self.cable = ChoiceBox(), ChoiceBox(), ChoiceBox()
+        self._duplex_widgets = []
+        for row, (name, box) in enumerate((("会议应用", self.meeting), ("麦克风", self.mic), ("虚拟线", self.cable))):
+            label = QLabel(name)
+            if box is not self.meeting:
+                self._duplex_widgets.extend((label, box))
+            label.setBuddy(box)
+            box.setAccessibleName(name)
+            box.addItem("正在检测…")
+            box.setEnabled(False)
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            box.currentTextChanged.connect(lambda text, b=box: b.setToolTip(escape(text)))
+            box.currentIndexChanged.connect(self._render)
+            grid.addWidget(label, row, 0)
+            grid.addWidget(box, row, 1, 1, 1 if box is self.cable else 2)
+        self.install = QPushButton("获取 BlackHole" if MACOS else "获取 VB-CABLE")
+        self.install.setToolTip("查看虚拟麦克风安装说明和官方下载入口")
+        self.install.clicked.connect(self.install_requested)
+        grid.addWidget(self.install, 2, 2)
+        self.guide = text_label("")
+        self.guide.setWordWrap(True)
+        grid.addWidget(self.guide, 3, 0, 1, 3)
+
+        toolbar = QHBoxLayout()
+        layout.addLayout(toolbar)
+        self.status = QLabel()
+        self.detail = text_label("")
+        self.detail.setWordWrap(True)
+        self.detail.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        toolbar.addWidget(self.status)
+        toolbar.addWidget(self.detail, 1)
+        if MACOS:
+            self.key_button = QPushButton("设置密钥")
+            self.key_button.setObjectName("small")
+            self.key_button.setToolTip("管理保存在此 Mac 登录钥匙串中的 Gemini API 密钥")
+            toolbar.addWidget(self.key_button)
+        self.glossary = QPushButton("术语库")
+        self.glossary.setObjectName("small")
+        self.glossary.setToolTip("设置常用名称和指定译法，下次开始时生效")
+        toolbar.addWidget(self.glossary)
+        self.pages = QStackedWidget()
+        self.empty = QLabel()
+        self.empty.setObjectName("empty")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.transcript = _Transcript(self.colors)
+        self.pages.addWidget(self.empty)
+        self.pages.addWidget(self.transcript)
+        layout.addWidget(self.pages, 1)
+        for text, hint, delta, key in (("A−", "缩小字幕", -1, "Ctrl+-"), ("A+", "放大字幕", 1, "Ctrl+=")):
+            button = QPushButton(text)
+            button.setObjectName("small")
+            button.setToolTip(f"{hint} ({key})")
+            button.setAccessibleName(hint)
+            button.clicked.connect(lambda _, d=delta: self._zoom(d))
+            QShortcut(QKeySequence(key), self, activated=lambda d=delta: self._zoom(d))
+            toolbar.addWidget(button)
+
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        self.demo = QPushButton("样本体验")
+        self.demo.setToolTip("由本机播放器播放合成音频并展示字幕，不接入会议")
+        self.demo.clicked.connect(self._demo)
+        self.sample_note = text_label(_SAMPLE)
+        self.mute = QPushButton("静音我的麦克风")
+        self.mute.setObjectName("mute")
+        self.mute.setCheckable(True)
+        self.mute.setToolTip("立即停止我的语音输入和译音播放，对方字幕不受影响")
+        self.mute.clicked.connect(self._mute)
+        self.primary = QPushButton()
+        self.primary.setObjectName("primary")
+        self.primary.clicked.connect(self._toggle)
+        actions.addWidget(self.demo)
+        actions.addWidget(self.sample_note)
+        actions.addWidget(self.mute)
+        actions.addStretch()
+        actions.addWidget(self.primary)
+        layout.addWidget(text_label("字幕仅在本人桌面显示 · 通话音频发送至 Gemini · 不保存录音"))
+        self.duplex.toggled.connect(self._render)
+        self._render()
+
+    def _pin(self, checked):
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, checked)
+        self.show()
+
+    def _zoom(self, delta):
+        size = self.transcript.document().defaultFont().pointSize() + delta
+        if 9 <= size <= 20:
+            self.transcript.zoomIn(delta)
+            self.empty.setStyleSheet(f"font-size: {size + 5}px;")
+
+    @Slot(object)
+    def set_devices(self, devices: dict | None):
+        if devices is None:
+            self._scan_error = True
+            self._render()
+            return
+        if devices == self._devices and not self._scan_error:
+            return
+        self._scan_error = False
+        cable_name = "BlackHole 2ch" if MACOS else "VB-CABLE"
+        for box, key, empty in ((self.meeting, "meetings", "请打开会议应用，列表会自动更新"),
+                                (self.mic, "mics", "请连接实体麦克风"),
+                                (self.cable, "cables", f"未检测到 {cable_name}")):
+            choices = devices.get(key, [])
+            if self._devices is not None and self._devices.get(key, []) == choices:
+                continue
+            old = box.currentData()
+            if old is not None:
+                self._disconnected.discard(key)
+                if not any(identifier == old for identifier, _ in choices):
+                    self._disconnected.add(key)
+            with QSignalBlocker(box):
+                box.clear()
+                if not choices:
+                    box.addItem(empty)
+                elif key in self._disconnected:
+                    box.addItem("原会议进程已退出，请重新选择" if box is self.meeting else "原设备已断开，请重新选择")
+                elif box is self.meeting:
+                    box.addItem("请选择会议应用或浏览器" if MACOS else "请选择会议应用，优先选「正在播放」的进程")
+                for identifier, name in choices:
+                    box.addItem(name, identifier)
+                index = box.findData(old) if old is not None else -1
+                if index < 0 and box is self.mic and key not in self._disconnected:
+                    index = next((i for i, (_, name) in enumerate(choices) if "rog delta" in name.lower()), 0)
+                box.setCurrentIndex(max(0, index))
+                box.setEnabled(bool(choices))
+                box.setToolTip(escape(box.currentText()))
+        self._devices = devices
+        self._render()
+
+    @Slot(str)
+    @Slot(str, str)
+    def set_state(self, state: str, message: str = ""):
+        new_session = state in ("starting", "demo") or (state == "live" and self._state != "starting")
+        if state != self._state and new_session:
+            self.transcript.reset()
+            self.pages.setCurrentWidget(self.empty)
+            self._sample = state == "demo"
+        self._state, self._message = state, message
+        if state != "live":
+            self.mute.setChecked(False)
+        self._render()
+
+    @Slot(str, str, str, bool)
+    def caption(self, leg: str, original: str, translation: str, final: bool):
+        self.transcript.update_line(leg, original, translation, final)
+        self.pages.setCurrentWidget(self.transcript)
+
+    def _render(self):
+        state = self._state
+        both = self.duplex.isChecked()
+        idle = state in ("idle", "error")
+        self.setup.setVisible(idle)
+        self.refresh.setVisible(idle)
+        self.glossary.setVisible(idle)
+        self.transcript.allow_add_term = idle and not self._sample
+        self.duplex.setEnabled(idle)
+        self.subtitles.setEnabled(idle)
+        for widget in self._duplex_widgets:
+            widget.setVisible(both)
+        devices = self._devices or {}
+        missing_cable = self._devices is not None and not devices.get("cables")
+        self.install.setVisible(both and missing_cable and not self._scan_error)
+        issue = ""
+        if MACOS:
+            self.key_button.setVisible(idle)
+        if self._scan_error:
+            issue = ("设备检测失败，正在重试。请检查 Mac 声音设置。" if MACOS else
+                     "设备检测失败，正在重试。请检查 Windows 音频服务。")
+        elif not devices.get("credential", True):
+            issue = ("点「设置密钥」，将 Gemini API 密钥存入本机钥匙串。" if MACOS else
+                     "无法读取 Gemini 凭据，请核对 Windows 登录用户后刷新。")
+        elif both and devices.get("cable_default"):
+            issue = ("请将 Mac 默认播放和系统提示音都改为实体设备，避免其他声音外发。" if MACOS else
+                     "虚拟线是系统默认播放设备，请改成耳机或音箱，防止其他声音外发。")
+        elif both and not missing_cable and not devices.get("cable_output", True):
+            issue = ("请检查 BlackHole 2ch 输入和输出端，或选择「只看字幕」。" if MACOS else
+                     "请在 Windows 声音设置中启用 CABLE Output，或选择「只看字幕」。")
+        if not both:
+            guide = "请在会议应用中自行静音麦克风，否则对方仍会听到你的原声。"
+        elif missing_cable:
+            driver = "BlackHole 2ch" if MACOS else "VB-CABLE"
+            guide = f"双向同传需安装 {driver}，暂不安装可选「只看字幕」。"
+        else:
+            endpoint = "BlackHole 2ch" if MACOS else "CABLE Output"
+            guide = f"会议应用中，麦克风选 {endpoint}，扬声器选耳机。"
+        if MACOS:
+            guide += "\n首次使用需允许屏幕与系统音频录制；双向模式另需麦克风权限。"
+        browser = "浏览器按应用采集" if MACOS else "浏览器按进程采集"
+        self.guide.setText(guide + f"\n{browser}，可能包含其他标签页的声音。")
+        self.empty.setText("对方说英语   →   我看简体字幕" + ("\n我说普通话   →   对方听英语" if both else ""))
+        title = "字幕中" if state == "live" and not both else _STATUS[state]
+        tone = "danger" if state == "error" else "muted" if state == "idle" else "accent"
+        if idle and issue:
+            title, tone = "需检查", "danger"
+        self.status.setText(title)
+        self.status.setStyleSheet(f'color: {self.colors[tone]}; font-weight: bold;')
+        detail = " ".join(self._message.split())
+        if idle and issue:
+            detail = issue
+        if self._sample:
+            detail = _SAMPLE + (f" · {detail}" if detail else "")
+        elif not detail and state == "error":
+            detail = "请检查设备和连接后重试"
+        elif not detail and idle:
+            activity = "尚未采集音频" if self.transcript.document().isEmpty() else "已停止采集音频"
+            detail = f"自动检测中 · {activity}"
+        elif not detail and state == "live":
+            detail = self.meeting.currentText()
+        self.detail.setText(detail if len(detail) <= 90 else detail[:89] + "…")
+        self.detail.setToolTip(f"<qt>{escape(detail)}</qt>")
+        self.detail.setMinimumHeight(0)
+        self.detail.setMinimumHeight(max(0, self.detail.heightForWidth(250)))
+        self.demo.setVisible(idle)
+        if idle and not self._sample:
+            doc = self.transcript.document()
+            self.sample_note.setText(_SAMPLE if doc.isEmpty() else f"{doc.blockCount()} 条字幕 · 仅在此窗口保留")
+            self.sample_note.setToolTip("" if doc.isEmpty() else "最多保留 200 条。关闭窗口、开始新会话或试听样本后清空。")
+        self.sample_note.setVisible(idle and not self._sample)
+        self.mute.setVisible(state == "live" and both)
+        self.mute.setText("恢复我的麦克风" if self.mute.isChecked() else "静音我的麦克风")
+        if idle:
+            self.primary.setText("开始同传" if both else "开始字幕")
+            ready = self.meeting.currentData() is not None and (not both or (
+                self.mic.currentData() is not None and self.cable.currentData() is not None))
+            self.primary.setEnabled(ready and not issue)
+        else:
+            self.primary.setText("正在停止…" if state == "stopping" else "停止")
+            self.primary.setEnabled(state != "stopping")
+
+    def _toggle(self):
+        if self._state in ("idle", "error"):
+            both = self.duplex.isChecked()
+            options = {"mic": self.mic.currentData() if both else None,
+                       "meeting": self.meeting.currentData(),
+                       "cable": self.cable.currentData() if both else None}
+            self.set_state("starting")
+            self.start_requested.emit(options)
+        else:
+            self.set_state("stopping")
+            self.stop_requested.emit()
+
+    def _mute(self, checked):
+        self.mute_requested.emit(checked)
+        self._render()
+
+    def _demo(self):
+        self.set_state("demo")
+        self.demo_requested.emit()
