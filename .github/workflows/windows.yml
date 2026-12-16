@@ -15,8 +15,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.11.23'
-          checksum: '02ad29f07e674d68726ba3bb1ff25b335d83515756e2b1a194bb56c3cc30e07c'
+          version: '0.13.10'
+          checksum: '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683'
           enable-cache: false
       - name: Build and verify x64 application
         shell: pwsh

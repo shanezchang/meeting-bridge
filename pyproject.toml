@@ -1,0 +1,33 @@
+[project]
+name = "duologue"
+version = "1.0.0"
+description = "Local desktop meeting interpreter for Mandarin–English meetings on macOS and Windows"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "opencc==1.4.2",
+    "psutil==7.2.2",
+    "PySide6-Essentials==6.12.1",
+    "certifi==2026.11.20; sys_platform == 'darwin'",
+    "pywin32==312; sys_platform == 'win32'",
+    "sounddevice==0.5.6; sys_platform == 'win32'",
+    "websockets==16.1.1",
+]
+
+[dependency-groups]
+build = [
+    "pyinstaller==6.22.3",
+    "pyinstaller-hooks-contrib==2026.11",
+]
+icons = [
+    "pillow==11.3.0",
+]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true

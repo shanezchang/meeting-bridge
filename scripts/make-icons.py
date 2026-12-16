@@ -1,9 +1,7 @@
 """Regenerate Duologue app icon files from assets/icon.svg.
 
-Run with the project's pinned Python and PySide6 plus Pillow:
-  uv run --no-config --isolated --no-project --python 3.13.14 \
-      --with PySide6-Essentials==6.12.1 --with pillow==11.3.0 \
-      python scripts/make-icons.py
+Run with the project's pinned Python and the icons dependency group:
+  uv run --locked --group icons scripts/make-icons.py
 """
 import shutil
 import subprocess

@@ -1,7 +1,0 @@
-opencc==1.4.2
-psutil==7.2.2
-PySide6-Essentials==6.12.1
-pywin32==312; sys_platform == "win32"
-sounddevice==0.5.6; sys_platform == "win32"
-certifi==2026.11.20; sys_platform == "darwin"
-websockets==16.1.1

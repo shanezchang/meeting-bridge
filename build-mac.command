@@ -35,10 +35,9 @@ xcrun --sdk macosx clang -dynamiclib -arch arm64 -mmacosx-version-min=14.0 \
     -framework CoreMedia -framework ScreenCaptureKit \
     -o "$root/build/macos/libDuologue.dylib"
 
-run=(uv run --no-config --isolated --no-project --python 3.13.14 --default-index https://pypi.org/simple
-     --with-requirements "$root/requirements.txt" --with pyinstaller==6.22.3 --with pyinstaller-hooks-contrib==2026.11)
-"${run[@]}" python -E -s -B -X utf8 -m unittest -v test_mac test_live.TestCalls
-"${run[@]}" python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/Duologue.spec"
+uv sync --locked --group build
+uv run --locked --group build python -E -s -B -X utf8 -m unittest -v test_mac test_live.TestCalls
+uv run --locked --group build python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/Duologue.spec"
 app="$dest/Duologue.app"
 for binary in "$app/Contents/MacOS/Duologue" "$app/Contents/Frameworks/libDuologue.dylib"; do
     arch="$(xcrun lipo -archs "$binary")"

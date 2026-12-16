@@ -15,8 +15,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.11.23'
-          checksum: '71ef9de85db820749b3b12b7585624ee279e9c5afcbc6f8236bc3d628c4305b0'
+          version: '0.13.10'
+          checksum: 'e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d'
           enable-cache: false
       - name: Build and verify arm64 application
         run: bash build-mac.command

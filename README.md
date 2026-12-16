@@ -27,7 +27,7 @@ Prebuilt installers are attached to [GitHub Releases](https://github.com/shanezc
 - A virtual audio device for two-way interpretation:
   - macOS: [BlackHole 2ch](https://existential.audio/blackhole/)
   - Windows: [VB-CABLE](https://vb-audio.com/Cable/)
-- For building from source: `uv`, Python 3.13.14 (installed by uv), and Xcode Command Line Tools on macOS.
+- For building from source: `uv` (it installs the pinned Python 3.13.14 from `.python-version` and syncs `uv.lock`), and Xcode Command Line Tools on macOS.
 
 ## Build
 
@@ -48,12 +48,13 @@ Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCapture
 
 Output: `dist/<stamp>/Duologue/Duologue.exe`. In CI, pass `-AllowMissingCredential` when no Gemini credential exists on the runner.
 
+Both build scripts run `uv sync --locked --group build` first, so the environment comes from `pyproject.toml`, the pinned Python in `.python-version` and the committed `uv.lock`.
+
 ### Tests
 
 ```sh
-uv run --no-config --isolated --no-project --python 3.13.14 \
-    --with-requirements requirements.txt \
-    python -m unittest -v test_mac test_live.TestCalls
+uv sync --locked
+uv run --locked python -m unittest -v test_mac test_live.TestCalls
 ```
 
 Other test modules: `test_ui`, `test_glossary`, `test_audio`, `test_mac`.
@@ -95,6 +96,7 @@ The **术语库** (glossary) editor stores personal names, product names and pre
 | `assets/` | App icon sources and generated icns/ico/png |
 | `scripts/make-icons.py` | Regenerates icons from `assets/icon.svg` |
 | `DESIGN.md` | Visual and interaction specification |
+| `pyproject.toml`, `uv.lock`, `.python-version` | uv project metadata, lockfile and pinned Python version |
 | `samples/` | Synthetic demo audio and sample transcript |
 
 ## Known limitations

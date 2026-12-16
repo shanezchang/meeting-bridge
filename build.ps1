@@ -5,11 +5,15 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $work = Join-Path $PSScriptRoot "build/$stamp"
 $dist = Join-Path $PSScriptRoot "dist/$stamp"
 
-uv run --no-project --isolated --python 3.13.14 --default-index https://pypi.org/simple `
-    --with-requirements "$PSScriptRoot/requirements.txt" `
-    --with pyinstaller==6.22.3 --with pyinstaller-hooks-contrib==2026.11 `
-    python -I -B -X utf8 -m PyInstaller --log-level WARN --workpath $work --distpath $dist "$PSScriptRoot/Duologue.spec"
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed: $LASTEXITCODE" }
+Push-Location $PSScriptRoot
+try {
+    uv sync --locked --group build
+    if ($LASTEXITCODE -ne 0) { throw "uv sync failed: $LASTEXITCODE" }
+    uv run --locked --group build python -I -B -X utf8 -m PyInstaller --log-level WARN --workpath $work --distpath $dist "$PSScriptRoot/Duologue.spec"
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed: $LASTEXITCODE" }
+} finally {
+    Pop-Location
+}
 
 $exe = Join-Path $dist 'Duologue/Duologue.exe'
 $previousPlatform = $env:QT_QPA_PLATFORM
