@@ -38,7 +38,7 @@ wheels = [
 
 [[package]]
 name = "duologue"
-version = "1.0.1"
+version = "1.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "certifi", marker = "sys_platform == 'darwin'" },

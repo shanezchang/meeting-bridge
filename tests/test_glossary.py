@@ -1,8 +1,10 @@
 """Only synthetic terms in an isolated directory. No network or microphone."""
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from duologue import live
 from duologue.glossary import Glossary, MAX_ACTIVE, Term, protect, unprotect
@@ -81,6 +83,77 @@ class GlossaryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '原文件未改动'):
                 Glossary.load(path)
             self.assertEqual(path.read_bytes(), broken)
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'Windows DPAPI migration')
+class WindowsGlossaryMigrationTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / 'Duologue' / 'glossary.dat'
+        self.legacy = root / 'MeetingBridge' / 'glossary.dat'
+        self.enterContext(patch('duologue.glossary.PATH', self.path))
+        self.book = Glossary([Term('星澜', 'Blueport', False), Term('星澜', 'Blueport')])
+
+    def test_only_missing_windows_default_uses_legacy_file(self):
+        self.assertFalse(Glossary.load(self.path).terms)
+        self.book.save(self.legacy)
+        with patch('duologue.glossary.PATH', self.path.with_name('other.dat')):
+            self.assertFalse(Glossary.load(self.path).terms)
+        with patch('duologue.glossary.sys', platform='darwin'):
+            self.assertFalse(Glossary.load(self.path).terms)
+        self.assertFalse(self.path.parent.exists())
+
+    def test_migrates_original_ciphertext_with_duplicate_and_flags(self):
+        self.book.save(self.legacy)
+        original = self.legacy.read_bytes()
+        migrated = Glossary.load(self.path)
+        self.assertEqual(migrated.terms, self.book.terms)
+        self.assertEqual(migrated.active, self.book.active)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.legacy.read_bytes(), original)
+
+    def test_existing_empty_or_corrupt_file_never_falls_back(self):
+        self.book.save(self.legacy)
+        Glossary().save(self.path)
+        empty = self.path.read_bytes()
+        self.assertFalse(Glossary.load(self.path).terms)
+        self.assertEqual(self.path.read_bytes(), empty)
+        self.path.write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, '术语库无法读取'):
+            Glossary.load(self.path)
+        self.assertEqual(self.path.read_bytes(), b'')
+
+    def test_rejects_undecryptable_or_invalid_legacy_before_copy(self):
+        self.legacy.parent.mkdir()
+        row = {'zh': '', 'en': 'Blueport', 'enabled': True}
+        for data in (b'broken', protect(json.dumps([row, row]).encode())):
+            with self.subTest(size=len(data)):
+                self.legacy.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, '旧版术语库迁移失败'):
+                    Glossary.load(self.path)
+                self.assertFalse(self.path.exists())
+                self.assertEqual(self.legacy.read_bytes(), data)
+
+    def test_failed_publish_reports_error_and_allows_retry(self):
+        self.book.save(self.legacy)
+        with patch.object(Path, 'rename', side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(ValueError, '旧版术语库迁移失败'):
+                Glossary.load(self.path)
+        self.assertEqual(list(self.path.parent.iterdir()), [])
+        self.assertEqual(Glossary.load(self.path).terms, self.book.terms)
+
+    def test_concurrently_created_file_wins(self):
+        self.book.save(self.legacy)
+        winner = Glossary([Term(en='Northlight')])
+        rename = Path.rename
+
+        def concurrent_save(source, target):
+            winner.save(target)
+            return rename(source, target)
+
+        with patch.object(Path, 'rename', concurrent_save):
+            self.assertEqual(Glossary.load(self.path).terms, winner.terms)
+        self.assertEqual(Glossary.load(self.path).terms, winner.terms)
 
 
 if __name__ == '__main__':

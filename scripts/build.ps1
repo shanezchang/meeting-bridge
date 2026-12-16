@@ -1,4 +1,4 @@
-﻿param([switch]$Install, [switch]$AllowMissingCredential)
+﻿param([switch]$Install)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -25,17 +25,23 @@ try {
     if ($null -eq $previousPlatform) { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
     else { $env:QT_QPA_PLATFORM = $previousPlatform }
 }
-if ($check.ExitCode -eq 5 -and $AllowMissingCredential) {
-    Write-Output 'Skipping Gemini credential check (CI build).'
-} elseif ($check.ExitCode -eq 5) {
-    throw 'Check the Windows audio service and the Gemini credential for this user.'
-} elseif ($check.ExitCode -ne 0) {
+if ($check.ExitCode -ne 0) {
     throw "Offline package check failed: $($check.ExitCode)"
 }
 
 if ($Install) {
     $desktop = [Environment]::GetFolderPath('Desktop')
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Duologue.lnk'))
+    $shell = New-Object -ComObject WScript.Shell
+    $path = Join-Path $desktop 'Duologue.lnk'
+    $legacy = Join-Path $desktop '译声.lnk'
+    if ((Test-Path -LiteralPath $legacy) -and !(Test-Path -LiteralPath $path)) {
+        $old = $shell.CreateShortcut($legacy)
+        if ($old.TargetPath -like '*\Yisheng\Yisheng.exe' -and !$old.Arguments -and
+            $old.Description -eq '译声 · 普通话与英语实时同传') {
+            Move-Item -LiteralPath $legacy -Destination $path
+        }
+    }
+    $link = $shell.CreateShortcut($path)
     $link.TargetPath = $exe
     $link.Arguments = ''
     $link.WorkingDirectory = Split-Path $exe

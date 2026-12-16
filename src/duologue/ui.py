@@ -306,9 +306,7 @@ class Window(QMainWindow):
         self.install.clicked.connect(self.install_requested)
         grid.addWidget(self.install, 2, 2)
         self.guide = text_label("", "guide")
-        self.guide.setWordWrap(False)
-        self.guide.setToolTip("首次使用需允许屏幕与系统音频录制；双向模式另需麦克风权限。\n浏览器按应用采集，可能包含其他标签页的声音。"
-                              if MACOS else "浏览器按进程采集，可能包含其他标签页的声音。")
+        self.guide.setWordWrap(True)
         layout.addWidget(self.guide)
 
         toolbar = QHBoxLayout()
@@ -321,11 +319,11 @@ class Window(QMainWindow):
         self.detail.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         toolbar.addWidget(self.status)
         toolbar.addWidget(self.detail, 1)
-        if MACOS:
-            self.key_button = QPushButton("设置密钥")
-            self.key_button.setObjectName("small")
-            self.key_button.setToolTip("管理保存在此 Mac 登录钥匙串中的 Gemini API 密钥")
-            toolbar.addWidget(self.key_button)
+        self.key_button = QPushButton("设置密钥")
+        self.key_button.setObjectName("small")
+        store = "Mac 登录钥匙串" if MACOS else "Windows 凭据管理器"
+        self.key_button.setToolTip(f"在{store}中保存或替换 Gemini API 密钥")
+        toolbar.addWidget(self.key_button)
         self.glossary = QPushButton("术语库")
         self.glossary.setObjectName("small")
         self.glossary.setToolTip("设置常用名称和指定译法，下次开始时生效")
@@ -462,17 +460,18 @@ class Window(QMainWindow):
         missing_cable = self._devices is not None and not devices.get("cables")
         self.install.setVisible(both and missing_cable and not self._scan_error)
         issue = ""
-        if MACOS:
-            self.key_button.setVisible(idle)
+        self.key_button.setVisible(idle)
         if self._scan_error:
             issue = ("设备检测失败，正在重试。请检查 Mac 声音设置。" if MACOS else
                      "设备检测失败，正在重试。请检查 Windows 音频服务。")
-        elif not devices.get("credential", True):
-            issue = ("点「设置密钥」，将 Gemini API 密钥存入本机钥匙串。" if MACOS else
-                     "无法读取 Gemini 凭据，请核对 Windows 登录用户后刷新。")
         elif both and devices.get("cable_default"):
             issue = ("请将 Mac 默认播放和系统提示音都改为实体设备，避免其他声音外发。" if MACOS else
-                     "虚拟线是系统默认播放设备，请改成耳机或音箱，防止其他声音外发。")
+                     "虚拟线是默认播放设备。请立即在会议中静音，将默认播放和通信设备改回耳机。")
+        elif both and devices.get("cable_default_unknown"):
+            issue = "无法核实默认播放设备。请先在会议中静音，检查声音设置后刷新。"
+        elif not devices.get("credential", True):
+            issue = ("点「设置密钥」，将 Gemini API 密钥存入本机钥匙串。" if MACOS else
+                     "点「设置密钥」保存 Gemini API 密钥。")
         elif both and not missing_cable and not devices.get("cable_output", True):
             issue = ("请检查 BlackHole 2ch 输入和输出端，或选择「只看字幕」。" if MACOS else
                      "请在 Windows 声音设置中启用 CABLE Output，或选择「只看字幕」。")
@@ -484,12 +483,16 @@ class Window(QMainWindow):
         else:
             endpoint = "BlackHole 2ch" if MACOS else "CABLE Output"
             guide = f"会议内：麦克风选 {endpoint} · 扬声器选耳机"
-        self.guide.setText(guide)
+        if MACOS:
+            guide += "\n首次请允许屏幕与系统音频录制，双向模式另需麦克风权限。"
+        scope = "应用" if MACOS else "进程"
+        self.guide.setText(guide + f"\n浏览器按{scope}采集，其他标签页的声音也可能发送至 Gemini。")
         self.empty.setText("对方说英语   →   我看简体字幕" + ("\n我说普通话   →   对方听英语" if both else ""))
         title = "字幕中" if state == "live" and not both else _STATUS[state]
         tone = "danger" if state == "error" else "muted" if state == "idle" else "accent"
         if idle and issue:
             title, tone = "需检查", "danger"
+        self.zoom.setVisible(not (idle and issue and self.transcript.document().isEmpty()))
         self.dot.set(self.colors[tone], state in ("live", "error"))
         self.status.setText(title)
         self.status.setStyleSheet(f'color: {self.colors[tone]}; font-weight: bold;')

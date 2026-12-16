@@ -19,8 +19,26 @@ if sys.platform == 'darwin':
     from duologue import mac_native
     from duologue.mac_audio import AudioIO
 else:
+    import pywintypes
     import win32cred
     from duologue.audio import AudioIO
+
+    _CREDENTIAL_NAME = 'api:gemini-sokuji'
+
+    def set_windows_key(value):
+        # Generic credentials hold at most 2560 bytes; pywin32 writes UTF-16LE.
+        if not 1 <= len(value) <= 1280 or any(not 33 <= ord(c) <= 126 for c in value):
+            raise ValueError('请填写有效的 Gemini API 密钥。')
+        try:
+            win32cred.CredWrite({
+                'Type': win32cred.CRED_TYPE_GENERIC,
+                'TargetName': _CREDENTIAL_NAME,
+                'UserName': 'Duologue',
+                'CredentialBlob': value,
+                'Persist': win32cred.CRED_PERSIST_LOCAL_MACHINE,
+            }, 0)
+        except pywintypes.error:
+            raise OSError('无法写入 Windows 凭据管理器。') from None
 
 _ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 _MODEL = 'models/gemini-4-live-translate'
@@ -34,12 +52,12 @@ def _credential():
     try:
         if sys.platform == 'darwin':
             return mac_native.read_key()
-        value = win32cred.CredRead('api:gemini-sokuji', win32cred.CRED_TYPE_GENERIC)['CredentialBlob']
+        value = win32cred.CredRead(_CREDENTIAL_NAME, win32cred.CRED_TYPE_GENERIC)['CredentialBlob']
         return value.decode('utf-16-le') if isinstance(value, bytes) else value
     except Exception:
         if sys.platform == 'darwin':
             raise CallError('无法从钥匙串读取 Gemini 密钥，请在待机时重新设置。') from None
-        raise CallError('无法读取 Windows 凭据 api:gemini-sokuji，请检查登录用户。') from None
+        raise CallError('无法读取 Windows 凭据，请在待机时重新设置密钥。') from None
 
 
 def credential_available():

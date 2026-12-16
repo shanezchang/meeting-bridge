@@ -16,6 +16,33 @@ SAMPLES = ROOT / 'src' / 'duologue' / 'samples'
 BOTH = {'mic': 'test mic', 'meeting': 'test meeting', 'cable': 'test cable'}
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows Credential Manager only')
+class WindowsKeyTests(unittest.TestCase):
+    def test_write_and_read_same_local_credential(self):
+        with patch.object(live.win32cred, 'CredWrite') as write:
+            live.set_windows_key('synthetic-key')
+        entry, flags = write.call_args.args
+        self.assertEqual(flags, 0)
+        self.assertEqual(entry['TargetName'], 'api:gemini-sokuji')
+        self.assertEqual(entry['Type'], live.win32cred.CRED_TYPE_GENERIC)
+        self.assertEqual(entry['Persist'], live.win32cred.CRED_PERSIST_LOCAL_MACHINE)
+        blob = entry['CredentialBlob'].encode('utf-16-le')
+        with patch.object(live.win32cred, 'CredRead', return_value={'CredentialBlob': blob}) as read:
+            self.assertEqual(live._credential(), 'synthetic-key')
+            read.assert_called_once_with(entry['TargetName'], entry['Type'])
+
+    def test_invalid_input_never_replaces_credential(self):
+        with patch.object(live.win32cred, 'CredWrite') as write:
+            for value in ('', 'a b', 'a\nb', '中文', 'a' * 1281):
+                with self.assertRaises(ValueError):
+                    live.set_windows_key(value)
+            write.assert_not_called()
+            write.side_effect = live.pywintypes.error(5, 'CredWrite', 'synthetic-key')
+            with self.assertRaises(OSError) as error:
+                live.set_windows_key('synthetic-key')
+            self.assertNotIn('synthetic-key', str(error.exception))
+
+
 class TestDevices:
     def __init__(self, on_mic, on_remote, on_error, **_):
         self.mic, self.remote, self.error = on_mic, on_remote, on_error

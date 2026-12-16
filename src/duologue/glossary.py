@@ -5,6 +5,7 @@ import sys
 import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from opencc import OpenCC
 from PySide6.QtCore import QIODevice, QSaveFile
@@ -74,6 +75,13 @@ def _word(text, chinese, row):
     return simplify(text) if chinese else text
 
 
+def _read_if_present(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 class Glossary:
     def __init__(self, rows=()):
         terms, owners = [], {}
@@ -138,14 +146,36 @@ class Glossary:
             raise ValueError('无法保存术语库，请检查本机加密与存储权限。') from None
 
     @classmethod
+    def _decode(cls, data):
+        rows = json.loads(unprotect(data))
+        if not isinstance(rows, list):
+            raise ValueError
+        return cls(Term(row['zh'], row['en'], row['enabled']) for row in rows)
+
+    @classmethod
     def load(cls, path):
+        error = '术语库无法读取'
         try:
-            data = path.read_bytes()
-            rows = json.loads(unprotect(data))
-            if not isinstance(rows, list):
-                raise ValueError
-            return cls(Term(row['zh'], row['en'], row['enabled']) for row in rows)
-        except FileNotFoundError:
-            return cls()
+            data = _read_if_present(path)
+            if data is not None:
+                return cls._decode(data)
+            if sys.platform != 'win32' or path != PATH:
+                return cls()
+
+            error = '旧版术语库迁移失败'
+            data = _read_if_present(path.parent.with_name('MeetingBridge') / path.name)
+            if data is None:
+                return cls()
+            book = cls._decode(data)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=path.parent) as folder:
+                staged = Path(folder) / path.name
+                staged.write_bytes(data)
+                # On Windows rename publishes the validated ciphertext without replacing a racing writer.
+                try:
+                    staged.rename(path)
+                except FileExistsError:
+                    return cls._decode(path.read_bytes())
+            return book
         except (OSError, ValueError, TypeError, KeyError):
-            raise ValueError('术语库无法读取，原文件未改动。请核对登录用户和本机权限。') from None
+            raise ValueError(f'{error}，原文件未改动。请核对登录用户和本机权限。') from None

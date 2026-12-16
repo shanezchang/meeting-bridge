@@ -33,7 +33,7 @@ Users install a local app, store a Gemini API key in the OS keychain/credential 
 - Two-way interpretation requires a physical microphone, headphones and a virtual audio device; subtitles-only mode requires neither a microphone nor a virtual audio device.
 - macOS builds are ad-hoc signed and not notarized; distribution to other Macs needs Developer ID signing and notarization.
 - The app interface copy is Chinese; repository documentation and the English website are in English, with a Chinese site at `/zh/`.
-- MIT license. Current release: v1.0.1 (first public release v1.0.0).
+- MIT license. Current release: v1.0.2 (first public release v1.0.0).
 
 ## Brand Commitments
 
@@ -44,7 +44,7 @@ Users install a local app, store a Gemini API key in the OS keychain/credential 
 ## Evidence on Hand
 
 - Real Qt window screenshots rendered offscreen with synthetic device data and captions: `docs/screenshots/idle.png`, `docs/screenshots/live.png`.
-- GitHub release v1.0.1 assets: `Duologue-arm64.dmg`, `Duologue-Windows-x64.zip`, `SHA256SUMS`.
+- GitHub release v1.0.2 assets: `Duologue-arm64.dmg`, `Duologue-Windows-x64.zip`, `SHA256SUMS`.
 - No user testimonials, usage numbers or benchmarks exist; do not invent them.
 
 ## Product Principles

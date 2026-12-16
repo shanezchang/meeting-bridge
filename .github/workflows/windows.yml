@@ -20,7 +20,7 @@ jobs:
           enable-cache: false
       - name: Build and verify x64 application
         shell: pwsh
-        run: ./scripts/build.ps1 -AllowMissingCredential
+        run: ./scripts/build.ps1
       - name: Package release archive
         shell: pwsh
         run: |

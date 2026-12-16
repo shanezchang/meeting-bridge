@@ -26,6 +26,7 @@ else:
     import win32gui
     import winerror
     from duologue.audio import devices
+    from duologue.live import set_windows_key
 
 SAMPLES = (Path(sys._MEIPASS) / 'samples' if getattr(sys, 'frozen', False)
            else Path(__file__).resolve().parent / 'samples')
@@ -164,8 +165,7 @@ class Controller(QObject):
         window.mute_requested.connect(self.mute)
         window.stop_requested.connect(self.stop)
         window.install_requested.connect(self.install)
-        if MACOS:
-            window.key_button.clicked.connect(self.set_key)
+        window.key_button.clicked.connect(self.set_key)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
         self.timer = QTimer(self)
         self.timer.timeout.connect(lambda: self.refresh(manual=False))
@@ -210,7 +210,11 @@ class Controller(QObject):
     def scanned(self):
         task, self.scan = self.scan, None
         task.deleteLater()
-        if task.stale or self.worker or QApplication.activePopupWidget():
+        if task.stale:
+            if self.timer.isActive():
+                self.refresh()
+            return
+        if self.worker or QApplication.activePopupWidget():
             return
         if task.result is not None:
             self.credential_ready = task.result['credential']
@@ -273,17 +277,19 @@ class Controller(QObject):
             return
         dialog = QInputDialog(self.window)
         dialog.setWindowTitle('Gemini API 密钥')
-        dialog.setLabelText('只保存到此 Mac 的登录钥匙串。保存新密钥会替换原值。')
+        store = '此 Mac 的登录钥匙串' if MACOS else '当前用户的 Windows 凭据管理器'
+        dialog.setLabelText(f'仅保存到{store}。\n输入新密钥并保存会替换原值。')
         dialog.setTextEchoMode(QLineEdit.Password)
-        dialog.setOkButtonText('保存到钥匙串')
+        dialog.setOkButtonText('保存到钥匙串' if MACOS else '保存到凭据管理器')
         dialog.setCancelButtonText('取消')
         try:
             if not dialog.exec():
                 return
             try:
-                mac_native.set_key(dialog.textValue().strip())
+                save = mac_native.set_key if MACOS else set_windows_key
+                save(dialog.textValue().strip())
             except (OSError, ValueError):
-                QMessageBox.warning(self.window, '未能保存', '请检查密钥格式，并允许 Duologue 使用登录钥匙串。')
+                QMessageBox.warning(self.window, '未能保存', f'请检查密钥格式和{store}的访问权限。')
                 return
             if self.scan:
                 self.scan.stale = True
@@ -348,9 +354,10 @@ def check_package():
         return 1
     if not MACOS:
         import sounddevice
-        if not control.credential_ready:
-            return 5
+        import win32timezone  # CredRead imports this only when a credential exists.
         sounddevice.get_portaudio_version()
+        if not control.credential_ready and not window.key_button.isVisible():
+            return 5
     if simplify('會議') != '会议' or not callable(websockets.connect):
         return 2
     tls_context()
@@ -377,9 +384,13 @@ def main():
     else:
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('dev.walle.yisheng')
-        lock = win32event.CreateMutex(None, False, 'Local\\Duologue')
-        if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
-            hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
+        # Both installations target the same meeting cable. Never run them together.
+        locks = []
+        for name, title in (('Local\\Duologue', WINDOW_TITLE), ('Local\\WalleMeetingBridge', '译声')):
+            locks.append(win32event.CreateMutex(None, False, name))
+            if win32api.GetLastError() != winerror.ERROR_ALREADY_EXISTS:
+                continue
+            hwnd = win32gui.FindWindow(None, title)
             if hwnd:
                 win32gui.ShowWindow(hwnd, 9)
                 try:
@@ -401,7 +412,8 @@ def main():
     if MACOS:
         lock.unlock()
     else:
-        lock.Close()
+        for mutex in locks:
+            mutex.Close()
     return result
 
 

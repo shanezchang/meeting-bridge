@@ -1,5 +1,8 @@
 """Offscreen tests: inject mock devices, state and captions into the control window only."""
 
+import os
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -23,6 +26,27 @@ DEVICES = {"meetings": [("42:111", "Meeting"), ("57:200", "Other")],
            "cables": [("line", "CABLE Input")], "cable_output": True}
 
 
+@unittest.skipUnless(sys.platform == 'win32', 'Windows release self-check')
+class PackageTests(unittest.TestCase):
+    def test_no_key_still_checks_packaged_resources(self):
+        # check_package owns its QApplication and event loop.
+        program = '''
+import sys
+from pathlib import Path
+from duologue import main
+main.devices = lambda: {}
+main.credential_available = lambda: False
+if sys.argv[1] == "missing-icon":
+    main._resource = lambda *parts: Path("absent-test-icon.png")
+sys.exit(main.check_package())
+'''
+        for case, expected in (('complete', 0), ('missing-icon', 7)):
+            with self.subTest(case=case):
+                result = subprocess.run([sys.executable, '-I', '-B', '-c', program, case],
+                                        env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=20)
+                self.assertEqual(result.returncode, expected)
+
+
 class WindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -40,6 +64,47 @@ class WindowTests(unittest.TestCase):
 
     def test_brand_window_title(self):
         self.assertEqual(self.w.windowTitle(), "Duologue")
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows Credential Manager only')
+    def test_first_key_is_private_and_refreshes_devices(self):
+        w = self.w
+        self.enterContext(patch.object(main, 'devices', return_value=DEVICES))
+        ready = self.enterContext(patch.object(main, 'credential_available', return_value=False))
+        dialog = self.enterContext(patch.object(main, 'QInputDialog')).return_value
+        write = self.enterContext(patch.object(main, 'set_windows_key'))
+        path = Path(self.enterContext(TemporaryDirectory())) / 'terms.dat'
+        ctl = main.Controller(w, path)
+        self.addCleanup(ctl.shutdown)
+        self.pump(lambda: ctl.scan is None)
+        w.meeting.setCurrentIndex(1)
+        self.assertFalse(w.primary.isEnabled())
+        self.assertTrue(w.key_button.isVisible())
+        self.assertIn('设置密钥', w.detail.text())
+        dialog.exec.return_value = False
+        w.key_button.click()
+        write.assert_not_called()
+        dialog.exec.return_value = True
+        dialog.textValue.return_value = '  synthetic-key  '
+        ready.return_value = True
+        w.key_button.click()
+        self.pump(lambda: ctl.scan is None)
+        write.assert_called_once_with('synthetic-key')
+        dialog.setTextEchoMode.assert_called_with(QLineEdit.Password)
+        self.assertTrue(all(c.args == ('',) for c in dialog.setTextValue.call_args_list))
+        self.assertNotIn('synthetic-key', w.detail.text())
+        self.assertTrue(w.primary.isEnabled())
+        w.set_state('live')
+        self.assertFalse(w.key_button.isVisible())
+
+    def test_browser_scope_is_visible_before_start_in_both_modes(self):
+        w = self.w
+        w.set_devices(dict(DEVICES, meetings=[('42:111', 'Chrome')]))
+        w.meeting.setCurrentIndex(1)
+        for mode in (w.duplex, w.subtitles):
+            mode.click()
+            self.assertTrue(w.guide.isVisible())
+            self.assertIn('其他标签页', w.guide.text())
+            self.assertIn('Gemini', w.guide.text())
 
     def test_no_hardware(self):
         w = self.w
@@ -136,7 +201,8 @@ class WindowTests(unittest.TestCase):
         w.set_devices(DEVICES)
         w.meeting.setCurrentIndex(1)
         cable = "BlackHole 2ch" if main.MACOS else "CABLE Output"
-        for change, hint in (({"cable_output": False}, cable), ({"cable_default": True}, "默认播放")):
+        for change, hint in (({"cable_output": False}, cable), ({"cable_default": True}, "默认播放"),
+                             ({"cable_default_unknown": True}, "无法核实")):
             w.set_devices(dict(DEVICES, **change))
             self.assertFalse(w.primary.isEnabled())
             self.assertIn(hint, w.detail.text())
@@ -168,7 +234,7 @@ class WindowTests(unittest.TestCase):
         scan = self.enterContext(patch.object(main, "devices", return_value=DEVICES))
         key = self.enterContext(patch.object(main, "credential_available", return_value=True))
         worker = self.enterContext(patch.object(main, "Worker"))
-        ctl = main.Controller(self.w)
+        ctl = main.Controller(self.w, Path(self.enterContext(TemporaryDirectory())) / 'terms.dat')
         self.addCleanup(ctl.shutdown)
         self.pump(lambda: ctl.scan is None)
         self.assertEqual(ctl.timer.interval(), 3000)
@@ -193,7 +259,7 @@ class WindowTests(unittest.TestCase):
         scan = self.enterContext(patch.object(main, "devices", side_effect=slow_scan))
         self.enterContext(patch.object(main, "credential_available", return_value=True))
         self.enterContext(patch.object(main, "preview", lambda cancel, caption: playing.wait(2)))
-        ctl = main.Controller(self.w)
+        ctl = main.Controller(self.w, Path(self.enterContext(TemporaryDirectory())) / 'terms.dat')
         self.addCleanup(ctl.shutdown)
         self.addCleanup(playing.set)
         self.addCleanup(release.set)

@@ -17,7 +17,7 @@ Audio is processed only while you explicitly start a session: the selected meeti
 
 *Offscreen renders of the UI with sample device data and sample captions.*
 
-Prebuilt installers are attached to [GitHub Releases](https://github.com/shanezchang/meeting-bridge/releases/latest).
+[Download Duologue 1.0.2](https://github.com/shanezchang/meeting-bridge/releases/tag/v1.0.2) for Apple Silicon or Windows x64. The release includes SHA-256 checksums for both downloads.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ Prebuilt installers are attached to [GitHub Releases](https://github.com/shanezc
 bash scripts/build-mac.command
 ```
 
-Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCaptureKit, Keychain), packages `Duologue.app` with PyInstaller, verifies the signature, Info.plist and icon, runs the offline self-check, and writes `dist/macos-<stamp>/Duologue-arm64.dmg`.
+Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCaptureKit, Keychain) and packages `Duologue.app` with PyInstaller. The script checks the app’s ad hoc signature, Info.plist and icon, runs the offline self-check and separately verifies `dist/macos-<stamp>/Duologue-arm64.dmg` with `hdiutil verify`.
 
 ### Windows (x64)
 
@@ -46,7 +46,7 @@ Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCapture
 ./scripts/build.ps1 -Install    # build and add a Desktop shortcut
 ```
 
-Output: `dist/<stamp>/Duologue/Duologue.exe`. In CI, pass `-AllowMissingCredential` when no Gemini credential exists on the runner.
+Output: `dist/<stamp>/Duologue/Duologue.exe`. Building locally or in CI requires no Gemini API key. You only need one to start a live session.
 
 Both build scripts run `uv sync --locked --group build` first, so the environment comes from `pyproject.toml`, the pinned Python in `.python-version` and the committed `uv.lock`.
 
@@ -61,19 +61,31 @@ Other test modules: `tests.test_ui`, `tests.test_glossary`, `tests.test_audio` (
 
 ## Setup and use
 
-1. Launch Duologue and click **设置密钥** (Set key) to store your Gemini API key. On macOS the key lives in the login Keychain; on Windows in the current user's Credential Manager (`api:gemini-sokuji`). The key is never displayed again and is not written to logs.
+1. While idle, click **设置密钥** (Set key) to save your Gemini API key in the macOS login Keychain or Windows Credential Manager. If you already have a saved key, Duologue reuses it without displaying it.
 2. Choose a mode:
    - **只看字幕** (Subtitles only): capture the selected meeting application and show Chinese subtitles for English speech. No microphone, virtual cable, or BlackHole/VB-CABLE is required.
-   - **双向同传** (Two-way): choose a physical microphone and the virtual cable. The English translation of your Mandarin is played into the cable.
+   - **双向同传** (Two-way): choose a physical microphone and the virtual cable for English speech: `BlackHole 2ch` on Mac or `CABLE Input` on Windows.
 3. Choose the meeting application:
    - macOS uses per-application ScreenCaptureKit capture. Grant **Screen & System Audio Recording** when prompted (restart the app after changing the setting), and **Microphone** for two-way mode.
    - Windows enumerates per-process WASAPI sessions; select the meeting app that is actually playing audio.
-4. In the meeting app set the **microphone** to `BlackHole 2ch` (Windows: `CABLE Output`) and the **speaker** to your headphones. Keep the system default output and alert sound on a physical device; in subtitles-only mode, mute your microphone in the meeting app.
+   - Browser capture isn’t limited to one tab. Close or mute other tabs first; their audio may also be sent to Gemini.
+4. For two-way calls, set the meeting **microphone** to `BlackHole 2ch` (Mac) or `CABLE Output` (Windows). Set both the system default output and the meeting **speaker** to physical headphones. Keep alerts off the virtual cable. For subtitles only, mute yourself in the meeting app.
 5. Click **开始同传** / **开始字幕**. Everything runs locally except the audio/subtitle stream sent to the Gemini Live API.
+
+**If playback switches to the cable, mute yourself in the meeting app immediately.** Stopping Duologue cannot prevent other apps from sending audio directly into the meeting through the cable.
+
+On Windows, Duologue checks the default playback devices before starting two-way interpretation and periodically throughout the call, even while muted. If any default uses VB-CABLE or cannot be verified, Duologue blocks or stops interpretation and prompts you to mute in the meeting app.
 
 ### Glossary
 
 The **术语库** (glossary) editor stores personal names, product names and preferred translations (for example `起订量 ↔ MOQ`). Up to 500 entries can be saved, up to 100 active at once (3000 characters total). Active entries are sent to Gemini with the session as transcription vocabulary and translation hints. The file is encrypted at rest: AES-256-CBC + HMAC-SHA256 with keys in the login Keychain on macOS, DPAPI on Windows.
+
+### Upgrading from 译声
+
+Quit the old app before opening the new one.
+
+- **Windows:** launch `Duologue.exe` instead of `Yisheng.exe`. On first launch, Duologue validates and copies the encrypted `%LOCALAPPDATA%\MeetingBridge\glossary.dat` only if `%LOCALAPPDATA%\Duologue\glossary.dat` does not exist. It leaves the original file intact and never overwrites an existing glossary.
+- **Mac:** open `Duologue.app`, not `译声.app`. They are separate bundles but use the same Keychain service (`dev.walle.yisheng`). macOS may ask you to authorize Keychain access, screen recording or microphone access again.
 
 ## Privacy and security
 
@@ -100,9 +112,9 @@ The **术语库** (glossary) editor stores personal names, product names and pre
 
 ## Known limitations
 
-- macOS builds are arm64 only and are ad-hoc signed by the local build (not notarized). Builds distributed to other Macs need a Developer ID signature and notarization; otherwise macOS will refuse to open them.
+- `Duologue.app` inside the DMG is signed ad hoc and has not been notarized by Apple. Gatekeeper may block it. Check the DMG’s SHA-256 separately against `SHA256SUMS` on the release page.
 - The interface copy is currently Chinese (the tool is built around Mandarin–English meetings).
-- Two-way interpretation depends on the meeting app accepting `BlackHole 2ch` / `CABLE Output` as its microphone; browsers are captured as one application/process and may include audio from other tabs.
+- Two-way interpretation depends on the meeting app accepting `BlackHole 2ch` / `CABLE Output` as its microphone.
 - Gemini Live Translate requires a funded API key; model availability may vary by region or account.
 
 ## License

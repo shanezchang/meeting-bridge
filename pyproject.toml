@@ -1,6 +1,6 @@
 [project]
 name = "duologue"
-version = "1.0.1"
+version = "1.0.2"
 description = "Local desktop meeting interpreter for Mandarin–English meetings on macOS and Windows"
 readme = "README.md"
 license = "MIT"

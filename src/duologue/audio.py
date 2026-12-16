@@ -148,16 +148,6 @@ def _endpoint_id(dev):
         _ole.CoTaskMemFree(key)
 
 
-def _default_playback(stack):
-    enum = _own(stack, _ole.CoCreateInstance, _ENUM_CLASS, None, 1, _ENUM_IID)
-    for role in range(3):  # Console, multimedia, communications
-        try:
-            dev = _own(stack, _default, enum, 0, role)
-        except OSError:
-            continue  # Windows may have no default for this role.
-        yield _endpoint_id(dev)
-
-
 def _endpoints(stack, flow):
     enum = _own(stack, _ole.CoCreateInstance, _ENUM_CLASS, None, 1, _ENUM_IID)
     devices = _own(stack, _enum, enum, flow, 1)  # DEVICE_STATE_ACTIVE only
@@ -177,6 +167,62 @@ def _is_cable(desc, interface, bus, *, capture=False):
 
 
 _HARDWARE = {"USB", "HDAUDIO", "INTELAUDIO", "BTHENUM", "BTHHFENUM", "BTHLEDEVICE"}
+
+
+class _PlaybackGuard:
+    def __init__(self, stack, cables):
+        self._owner, self._cables = stack, cables
+        self._enum = None
+        self._safe = set()
+
+    def _classify(self, stack, ident, dev):
+        if not ident or not ident.strip():
+            return None
+        if ident in self._cables:
+            return True
+        state = _U32()
+        _get_state(dev, ct.byref(state))
+        if state.value != 1:  # DEVICE_STATE_ACTIVE
+            return None
+        if ident in self._safe:
+            return False
+        # A different cable can become the default after hotplug.
+        store = _own(stack, _properties, dev, 0)
+        pin = _prop(store, _DEVICE, 2)
+        driver = _prop(store, _INTERFACE, 2)
+        bus = _prop(store, _DEVICE, 24)
+        if not all(isinstance(s, str) and s.strip() for s in (pin, driver, bus)):
+            return None
+        return _is_cable(pin, driver, bus.upper())
+
+    def cable_default(self):
+        """True for any VB-CABLE default, None if a role cannot be verified."""
+        try:
+            if self._enum is None:
+                self._enum = _own(self._owner, _ole.CoCreateInstance, _ENUM_CLASS, None, 1, _ENUM_IID)
+            current = set()
+            # Keep just the enumerator and verified IDs between polls, not the
+            # IMMDevice or property store references returned on each pass.
+            with ExitStack() as probe:
+                for role in range(3):  # Console, multimedia, communications
+                    dev = _own(probe, _default, self._enum, 0, role)
+                    ident = _endpoint_id(dev)
+                    if ident not in current:
+                        conflict = self._classify(probe, ident, dev)
+                        if conflict is not False:
+                            return conflict
+                        current.add(ident)
+            self._safe = current
+            return False
+        except OSError:
+            return None
+
+    def check(self):
+        conflict = self.cable_default()
+        if conflict is not False:
+            reason = "默认播放为 VB-CABLE。" if conflict else "无法核实默认播放设备。"
+            raise RuntimeError(reason + "请立即在会议中静音，将 Windows 默认播放和通信设备改回实体耳机。"
+                               "系统声音仍可能直接进入会议。")
 
 
 def _renderers(dev):
@@ -287,9 +333,10 @@ def devices() -> dict:
     with _com(), ExitStack() as stack:
         mics = [(i, n) for i, n, _ in _routes(stack, True, cable_outputs=outputs)]
         cables = [(i, n) for i, n, _ in _routes(stack, False, active)]
-        defaults = set(_default_playback(stack)) if cables else set()
+        conflict = _PlaybackGuard(stack, {i for i, _ in cables}).cable_default() if cables else False
     return {"mics": mics, "meetings": _meetings(active), "cables": cables,
-            "cable_output": bool(outputs), "cable_default": any(i in defaults for i, _ in cables)}
+            "cable_output": bool(outputs), "cable_default": conflict is True,
+            "cable_default_unknown": conflict is None}
 
 
 def _target(stack, meeting):
@@ -556,25 +603,27 @@ class AudioIO:
         if (self._mic is None) != (self._cable is None):
             raise ValueError("双向同传需要同时指定物理麦克风和 VB-CABLE 的 CABLE Input")
         pid, target = _target(stack, self._meeting)
+        playback = _PlaybackGuard(stack, {self._cable}) if self._cable is not None else None
         output = mic = None
         try:
-            if self._cable is not None:
+            if playback:
                 # Resolve BOTH selections before activating either endpoint.
                 label = "VB-CABLE 的 CABLE Input"
                 cable_dev = _device(stack, self._cable, False)
                 label = "物理麦克风"
                 mic_dev = _device(stack, self._mic, True)
+                playback.check()
             label = "会议进程回采"
             remote = _Stream(stack, label, process=(pid, target, self._cancel))
-            if self._cable is not None:
+            handles = [self._cancel, target, remote.signal]
+            streams = [remote]
+            if playback:
                 label = "VB-CABLE 的 CABLE Input"
                 output = _Stream(stack, label, endpoint=cable_dev, output=True)
                 label = "物理麦克风"
                 mic = _Stream(stack, label, endpoint=mic_dev)
-
-            handles = [self._cancel, target, remote.signal]
-            streams = [remote]
-            if output:
+                # Process-loopback activation can take seconds. Recheck before Start.
+                playback.check()
                 handles += [self._flush, output.signal, mic.signal]
                 streams += [output, mic]
             for stream in streams:
@@ -597,6 +646,14 @@ class AudioIO:
                     return
                 if index == 1:
                     raise RuntimeError("会议进程已退出，请重新选择会议")
+                # A role can change even while muted. Check before dispatching
+                # the next audio event, including a pending render or flush.
+                if playback and time.monotonic() >= check_at:
+                    playback.check()
+                    for stream in (output, mic):
+                        label = stream.label
+                        stream.check()
+                    check_at = time.monotonic() + 0.5
                 if index in (2, event.WAIT_TIMEOUT):
                     label = remote.label
                     remote.capture(self._on_remote)
@@ -609,10 +666,8 @@ class AudioIO:
                 elif index == 5:
                     label = mic.label
                     mic.capture(self._on_mic)
-                if output and time.monotonic() >= check_at:
-                    for stream in (output, mic):
-                        label = stream.label
-                        stream.check()
-                    check_at = time.monotonic() + 0.5
         except OSError as exc:
+            # An unplug may invalidate a stream before the next poll.
+            if playback:
+                playback.check()
             raise RuntimeError(f"{label}不可用，请检查设备或权限：{exc}") from exc

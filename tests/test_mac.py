@@ -202,6 +202,8 @@ class MacWindowTests(unittest.TestCase):
         self.assertIn('默认播放', w.detail.text())
         w.set_devices(ready)
         self.assertIn('BlackHole 2ch', w.guide.text())
+        self.assertIn('屏幕与系统音频录制', w.guide.text())
+        self.assertIn('浏览器按应用采集', w.guide.text())
         self.assertFalse(starts)
         w.primary.click()
         self.assertFalse(w.key_button.isVisible())
