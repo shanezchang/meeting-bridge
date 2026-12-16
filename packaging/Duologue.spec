@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 from PyInstaller.utils.hooks import collect_delvewheel_libs_directory
+from duologue import __version__ as version
 
 root = Path(SPECPATH).parent
 mac = sys.platform == 'darwin'
@@ -48,9 +49,9 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='Duologue', console=Fa
 app = COLLECT(exe, a.binaries, a.datas, name='Duologue', upx=False)
 if mac:
     BUNDLE(app, name='Duologue.app', icon=str(root / 'assets' / 'icon.icns'),
-           bundle_identifier='dev.walle.yisheng', version='1.0.0', info_plist={
+           bundle_identifier='dev.walle.yisheng', version=version, info_plist={
         'CFBundleDisplayName': 'Duologue', 'CFBundleName': 'Duologue',
-        'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0.0',
+        'CFBundleVersion': '1', 'CFBundleShortVersionString': version,
         'NSHumanReadableCopyright': '© 2026 Shane Chang',
         'LSApplicationCategoryType': 'public.app-category.productivity',
         'CFBundleDevelopmentRegion': 'zh_CN', 'LSMinimumSystemVersion': '14.0',

@@ -48,7 +48,7 @@ done
 icon_name="$(/usr/bin/plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")"
 [[ -f "$app/Contents/Resources/$icon_name" ]]
 [[ "$(/usr/bin/plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == Duologue ]]
-[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == 1.0.0 ]]
+[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$(uv version --short)" ]]
 [[ -n "$(/usr/bin/plutil -extract NSHumanReadableCopyright raw "$app/Contents/Info.plist")" ]]
 [[ "$(/usr/bin/plutil -extract LSApplicationCategoryType raw "$app/Contents/Info.plist")" == public.app-category.productivity ]]
 QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/Duologue" --self-check

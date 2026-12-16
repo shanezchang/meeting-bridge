@@ -10,6 +10,7 @@ from PySide6.QtCore import QLockFile, QObject, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
+from duologue import __version__
 from duologue.glossary import Glossary, PATH as GLOSSARY_PATH, simplify
 from duologue.glossary_dialog import GlossaryDialog
 from duologue.live import Call, CallError, credential_available, tls_context
@@ -389,7 +390,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName('Duologue')
     app.setApplicationDisplayName('Duologue')
-    app.setApplicationVersion('1.0.0')
+    app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(str(_resource('assets', 'icon.png'))))
     window = Window()
     control = Controller(window)
