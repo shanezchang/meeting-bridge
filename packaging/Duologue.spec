@@ -51,11 +51,11 @@ if mac:
     BUNDLE(app, name='Duologue.app', icon=str(root / 'assets' / 'icon.icns'),
            bundle_identifier='dev.walle.yisheng', version=version, info_plist={
         'CFBundleDisplayName': 'Duologue', 'CFBundleName': 'Duologue',
-        'CFBundleVersion': '1', 'CFBundleShortVersionString': version,
+        'CFBundleVersion': version, 'CFBundleShortVersionString': version,
         'NSHumanReadableCopyright': '© 2026 Shane Chang',
         'LSApplicationCategoryType': 'public.app-category.productivity',
         'CFBundleDevelopmentRegion': 'zh_CN', 'LSMinimumSystemVersion': '14.0',
         'LSMultipleInstancesProhibited': True, 'NSHighResolutionCapable': True,
-        'NSMicrophoneUsageDescription': '双向同传时，将你选择的麦克风语音发送给 Gemini 翻译成英文。',
-        'NSAudioCaptureUsageDescription': '只采集选定的会议应用音频，发送给 Gemini 生成中文字幕，不保存录音。',
+        'NSMicrophoneUsageDescription': '会前可在本机检测麦克风。开始双向同传或确认声线试听后，将本人语音发给 Gemini 翻成英文。',
+        'NSAudioCaptureUsageDescription': '只采集选定应用的声音。会前电平检测仅在本机进行；开始同传或字幕后发送至 Gemini，不保存录音。',
     })

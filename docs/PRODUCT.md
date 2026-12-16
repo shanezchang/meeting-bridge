@@ -20,7 +20,7 @@ Duologue is a local desktop meeting interpreter for macOS (Apple Silicon) and Wi
 
 ## Positioning
 
-A desktop-side interpreter, not a meeting bot: two independent Gemini Live Translate sessions, per-application/process audio capture, a locally encrypted glossary, no server of its own, no recording, idle until the user starts a session.
+A desktop interpreter, not a meeting bot: separate Gemini Live Translate sessions, per-application or per-process capture, a locally encrypted glossary and no saved recordings. Preflight checks are opt-in. The voice preview sends a short microphone sample to Gemini only after confirmation and plays the English translation through headphones. It uses Gemini’s default instant voice replication, not a saved voice profile.
 
 ## Operating Context
 
@@ -33,7 +33,7 @@ Users install a local app, store a Gemini API key in the OS keychain/credential 
 - Two-way interpretation requires a physical microphone, headphones and a virtual audio device; subtitles-only mode requires neither a microphone nor a virtual audio device.
 - macOS builds are ad-hoc signed and not notarized; distribution to other Macs needs Developer ID signing and notarization.
 - The app interface copy is Chinese; repository documentation and the English website are in English, with a Chinese site at `/zh/`.
-- MIT license. Current release: v1.0.2 (first public release v1.0.0).
+- MIT license. Current release: v1.1.0 (first public release v1.0.0).
 
 ## Brand Commitments
 
@@ -44,7 +44,7 @@ Users install a local app, store a Gemini API key in the OS keychain/credential 
 ## Evidence on Hand
 
 - Real Qt window screenshots rendered offscreen with synthetic device data and captions: `docs/screenshots/idle.png`, `docs/screenshots/live.png`.
-- GitHub release v1.0.2 assets: `Duologue-arm64.dmg`, `Duologue-Windows-x64.zip`, `SHA256SUMS`.
+- GitHub release v1.1.0 assets: `Duologue-arm64.dmg`, `Duologue-Windows-x64.zip`, `SHA256SUMS`.
 - No user testimonials, usage numbers or benchmarks exist; do not invent them.
 
 ## Product Principles

@@ -7,7 +7,7 @@ Duologue is a local desktop meeting interpreter for Mandarin–English meetings 
 
 Website: [duologue-meeting.vercel.app](https://duologue-meeting.vercel.app/) · [中文](https://duologue-meeting.vercel.app/zh/)
 
-Audio is processed only while you explicitly start a session: the selected meeting application (or browser) is captured per application on macOS via ScreenCaptureKit and per audio session on Windows via WASAPI, optionally together with a physical microphone. Nothing is recorded, and no meeting bot or account is involved.
+A live session captures the selected meeting application (or browser) with ScreenCaptureKit on macOS or WASAPI process loopback on Windows. Only two-way interpretation uses a microphone. Preflight checks are separate and opt in. Duologue does not save recordings or require a Duologue account.
 
 ## Screenshots
 
@@ -17,7 +17,7 @@ Audio is processed only while you explicitly start a session: the selected meeti
 
 *Offscreen renders of the UI with sample device data and sample captions.*
 
-[Download Duologue 1.0.2](https://github.com/shanezchang/meeting-bridge/releases/tag/v1.0.2) for Apple Silicon or Windows x64. The release includes SHA-256 checksums for both downloads.
+[Download Duologue 1.1.0](https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0) for Apple Silicon or Windows x64. The release page lists SHA-256 checksums for both downloads. See [preflight and voice preview](#preflight-and-voice-preview) and [in-meeting controls](#in-a-meeting).
 
 ## Requirements
 
@@ -46,7 +46,7 @@ Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCapture
 ./scripts/build.ps1 -Install    # build and add a Desktop shortcut
 ```
 
-Output: `dist/<stamp>/Duologue/Duologue.exe`. Building locally or in CI requires no Gemini API key. You only need one to start a live session.
+Output: `dist/<stamp>/Duologue/Duologue.exe`. Building, local input checks and the synthetic sample need no Gemini API key. Live sessions, the optional connection check and the English voice preview require your own key.
 
 Both build scripts run `uv sync --locked --group build` first, so the environment comes from `pyproject.toml`, the pinned Python in `.python-version` and the committed `uv.lock`.
 
@@ -54,10 +54,10 @@ Both build scripts run `uv sync --locked --group build` first, so the environmen
 
 ```sh
 uv sync --locked --group build
-uv run --locked python -m unittest -v tests.test_mac tests.test_live.TestCalls
+uv run --locked --group build python -m unittest discover -v
 ```
 
-Other test modules: `tests.test_ui`, `tests.test_glossary`, `tests.test_audio` (Windows only). The macOS native tests need `build/macos/libDuologue.dylib`, which `scripts/build-mac.command` compiles first.
+Default tests use synthetic data and simulated Gemini connections, not a microphone or a paid API call. On macOS, run `scripts/build-mac.command` first to compile `build/macos/libDuologue.dylib` for native tests.
 
 ## Setup and use
 
@@ -70,7 +70,21 @@ Other test modules: `tests.test_ui`, `tests.test_glossary`, `tests.test_audio` (
    - Windows enumerates per-process WASAPI sessions; select the meeting app that is actually playing audio.
    - Browser capture isn’t limited to one tab. Close or mute other tabs first; their audio may also be sent to Gemini.
 4. For two-way calls, set the meeting **microphone** to `BlackHole 2ch` (Mac) or `CABLE Output` (Windows). Set both the system default output and the meeting **speaker** to physical headphones. Keep alerts off the virtual cable. For subtitles only, mute yourself in the meeting app.
-5. Click **开始同传** / **开始字幕**. Everything runs locally except the audio/subtitle stream sent to the Gemini Live API.
+5. Click **开始同传** / **开始字幕**. Each direction has its own connection status. Audio and enabled glossary hints go to Google Gemini. A connected session is not proof that the other participant can hear the translation.
+
+### Preflight and voice preview
+
+Open **会前检查** (Preflight) while idle. Opening the panel does not capture audio or contact Google. Choose a check explicitly:
+
+- **本地检测 5 秒** — measure the selected inputs locally. No recording is saved, no audio is sent to the cable or network, and subtitles-only mode never opens the microphone.
+- **验证 Gemini** — check model setup without transmitting audio or glossary terms. This does not verify a remaining balance.
+- **试听我的英文声线** — in two-way mode, wear physical headphones and leave or mute the meeting first. After separate confirmation, speak Mandarin for five seconds. Only this microphone sample goes to Gemini; the English translation plays in headphones, not on the virtual cable. This may incur charges. Duologue uses the [model’s default instant voice replication](https://aistudio.google.com/docs/live-api/live-translate), not a persistent custom voice ID. Similarity varies. Use only your own voice.
+
+### In a meeting
+
+- **悬浮字幕** shows up to three recent incoming captions, with optional English originals. Drag or resize the window, or press Esc to return to the full transcript.
+- **Ctrl+Alt+M** (Windows) or **Control+Option+M** (Mac) toggles your outgoing interpretation while a two-way session is live. If another app owns the shortcut, use the mute button. It does **not** mute the meeting software.
+- If a direction reconnects, pause before speaking and repeat anything missed. Unsent audio is never replayed into a new connection. When supplied, resumption handles are used only in memory for the corresponding direction and are discarded on mute for outgoing audio.
 
 **If playback switches to the cable, mute yourself in the meeting app immediately.** Stopping Duologue cannot prevent other apps from sending audio directly into the meeting through the cable.
 
@@ -90,9 +104,9 @@ Quit the old app before opening the new one.
 ## Privacy and security
 
 - No meeting bot, account or backend service; Duologue talks only to the Gemini Live API.
-- Starts idle and captures nothing until the user starts a session. Only the explicitly selected application/process is captured, never system loopback; a session runs until stopped or the captured app exits.
+- Starts idle. Capture begins only when you start a session, a local level check or a separately confirmed microphone preview. Meeting audio is restricted to the selected application or process tree, never expanded to system loopback.
 - API key and glossary keys are stored in the OS keychain/credential store; raw transport errors are never shown or saved, so URLs and keys cannot leak into the UI.
-- Audio is not recorded; transcripts stay only in the window (last 200 blocks).
+- No audio is saved to disk. The optional voice preview buffers a single short clip in memory; live captions remain in memory (last 200 blocks) and are cleared on a new session or exit.
 - The glossary file is encrypted for the current OS user.
 
 ## Project layout
@@ -100,6 +114,8 @@ Quit the old app before opening the new one.
 | Path | Purpose |
 | --- | --- |
 | `src/duologue/` | Python package — `main.py` entry point and controller, `ui.py` Qt Widgets window, `live.py` Gemini Live Translate sessions, `mac_audio.py` / `mac_native.py` / `audio.py` audio backends, `glossary.py` / `glossary_dialog.py` glossary |
+| `src/duologue/preflight.py`, `audition.py` | Local level checks, optional connection check and confirmed microphone preview |
+| `src/duologue/overlay.py`, `hotkey.py` | Floating captions and the in-call system mute shortcut |
 | `src/duologue/samples/` | Synthetic demo audio and sample transcript |
 | `native/macos/` | Objective-C bridge: ScreenCaptureKit capture, CoreAudio HAL/AudioQueue, Keychain, AES/HMAC envelope |
 | `packaging/Duologue.spec` | PyInstaller bundle definition for macOS and Windows |

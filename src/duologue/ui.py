@@ -1,14 +1,18 @@
 """Duologue desktop control window; capture, translation and playback are owned by main."""
 
 import sys
+from collections import deque
 from html import escape
 
-from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal, Slot
+from PySide6.QtCore import QPoint, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QMainWindow, QPushButton, QSizePolicy, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
+
+from duologue.hotkey import MUTE_SHORTCUT
+from duologue.overlay import CaptionOverlay
 
 WINDOW_TITLE = "Duologue"
 _LIGHT = dict(canvas="#F4F6F7", surface="#FFFFFF", control="#E6ECEF", ink="#172629",
@@ -236,6 +240,13 @@ class Window(QMainWindow):
         self._devices = None
         self._disconnected = set()
         self._scan_error = False
+        self.overlay = None
+        self._recent = deque(maxlen=3)
+        self._updating_line = False
+        self._incoming = self._outgoing = self._warning = ''
+        self.hotkey_available = None
+        self._notice_timer = QTimer(self, singleShot=True, interval=8000)
+        self._notice_timer.timeout.connect(self._clear_notice)
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -351,27 +362,40 @@ class Window(QMainWindow):
             zoom_layout.addWidget(button)
         toolbar.addWidget(self.zoom)
 
+        self.notice = text_label('')
+        self.notice.setWordWrap(True)
+        self.notice.setStyleSheet(f'color: {self.colors["danger"]};')
+        layout.addWidget(self.notice)
         actions = QHBoxLayout()
         layout.addLayout(actions)
+        self.preflight = QPushButton("会前检查")
+        self.preflight.setToolTip("检查设备和输入电平，或单独确认后试听自己的英文声线")
+        self.compact = QPushButton("悬浮字幕")
+        self.compact.setToolTip("置顶显示最近三句对方字幕，按 Esc 返回主窗口")
+        self.compact.clicked.connect(self._open_overlay)
         self.demo = QPushButton("样本体验")
         self.demo.setObjectName("ghost")
         self.demo.setToolTip("由本机播放器播放合成音频并展示字幕，不接入会议")
         self.demo.clicked.connect(self._demo)
         self.sample_note = text_label(_SAMPLE)
-        self.mute = QPushButton("静音我的麦克风")
+        self.mute = QPushButton("静音本机译出")
         self.mute.setObjectName("mute")
         self.mute.setCheckable(True)
-        self.mute.setToolTip("立即停止我的语音输入和译音播放，对方字幕不受影响")
+        self.mute.setToolTip("停止发送我的语音并清空译音，不控制会议软件静音。对方字幕继续。")
         self.mute.clicked.connect(self._mute)
         self.primary = QPushButton()
         self.primary.setObjectName("primary")
         self.primary.clicked.connect(self._toggle)
+        actions.addWidget(self.preflight)
         actions.addWidget(self.demo)
         actions.addWidget(self.sample_note)
+        actions.addWidget(self.compact)
         actions.addWidget(self.mute)
         actions.addStretch()
         actions.addWidget(self.primary)
-        layout.addWidget(text_label("字幕仅在本人桌面显示 · 通话音频发送至 Gemini · 不保存录音"))
+        self.footer = text_label('')
+        self.footer.setWordWrap(True)
+        layout.addWidget(self.footer)
         self.duplex.toggled.connect(self._render)
         self._render()
 
@@ -425,23 +449,77 @@ class Window(QMainWindow):
         self._devices = devices
         self._render()
 
+    def selection(self):
+        both = self.duplex.isChecked()
+        return dict(meeting=self.meeting.currentData(), mic=self.mic.currentData() if both else None,
+                    cable=self.cable.currentData() if both else None)
+
     @Slot(str)
     @Slot(str, str)
     def set_state(self, state: str, message: str = ""):
         new_session = state in ("starting", "demo") or (state == "live" and self._state != "starting")
         if state != self._state and new_session:
             self.transcript.reset()
+            self._recent.clear()
+            self._updating_line = False
             self.pages.setCurrentWidget(self.empty)
             self._sample = state == "demo"
         self._state, self._message = state, message
         if state != "live":
             self.mute.setChecked(False)
+        if state not in ("live", "demo"):
+            self.restore_window()
+        if state not in ("live", "starting"):
+            self._notice_timer.stop()
+            self._incoming = self._outgoing = self._warning = ''
+            self.hotkey_available = None
         self._render()
+
+    def set_routes(self, incoming, outgoing, warning):
+        self._incoming, self._outgoing = incoming, outgoing
+        if warning:
+            self._warning = warning
+            self._notice_timer.start()
+        self._render()
+
+    def _clear_notice(self):
+        self._warning = ''
+        self._render()
+
+    def _open_overlay(self):
+        if self.overlay or self._state not in ('live', 'demo'):
+            return
+        overlay = self.overlay = CaptionOverlay(self.colors, self.duplex.isChecked() and not self._sample)
+        overlay.setAttribute(Qt.WA_DontShowOnScreen, self.testAttribute(Qt.WA_DontShowOnScreen))
+        overlay.restore_requested.connect(self.restore_window)
+        overlay.mute_requested.connect(self.mute.click)
+        overlay.stop_requested.connect(self.primary.click)
+        overlay.set_lines(self._recent)
+        self._render()
+        overlay.show()
+        overlay.raise_()
+        self.hide()
+
+    def restore_window(self):
+        if self.overlay:
+            overlay, self.overlay = self.overlay, None
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+            overlay.hide()
+            overlay.deleteLater()
 
     @Slot(str, str, str, bool)
     def caption(self, leg: str, original: str, translation: str, final: bool):
         self.transcript.update_line(leg, original, translation, final)
         self.pages.setCurrentWidget(self.transcript)
+        if leg == 'them':
+            if self._updating_line:
+                self._recent.pop()
+            self._recent.append((original, translation))
+            self._updating_line = not final
+            if self.overlay:
+                self.overlay.set_lines(self._recent)
 
     def _render(self):
         state = self._state
@@ -449,6 +527,9 @@ class Window(QMainWindow):
         idle = state in ("idle", "error")
         self.setup.setVisible(idle)
         self.guide.setVisible(idle)
+        self.preflight.setVisible(idle)
+        self.preflight.setEnabled(self._devices is not None and not self._scan_error)
+        self.compact.setVisible(state in ('live', 'demo'))
         self.refresh.setVisible(idle)
         self.glossary.setVisible(idle)
         self.transcript.allow_add_term = idle and not self._sample
@@ -469,6 +550,8 @@ class Window(QMainWindow):
                      "虚拟线是默认播放设备。请立即在会议中静音，将默认播放和通信设备改回耳机。")
         elif both and devices.get("cable_default_unknown"):
             issue = "无法核实默认播放设备。请先在会议中静音，检查声音设置后刷新。"
+        elif both and self.meeting.currentData() in devices.get('cable_meetings', ()):
+            issue = "会议正向虚拟线播放。请先在会议中静音，把会议扬声器改为耳机。"
         elif not devices.get("credential", True):
             issue = ("点「设置密钥」，将 Gemini API 密钥存入本机钥匙串。" if MACOS else
                      "点「设置密钥」保存 Gemini API 密钥。")
@@ -492,6 +575,16 @@ class Window(QMainWindow):
         tone = "danger" if state == "error" else "muted" if state == "idle" else "accent"
         if idle and issue:
             title, tone = "需检查", "danger"
+        reconnecting = '重连中' in (self._incoming, self._outgoing)
+        if reconnecting:
+            title, tone = '重连中', 'danger'
+        warning = self._warning
+        if self._outgoing == '重连中' and not self.mute.isChecked():
+            warning = '英文译音正在重连，请先暂停发言。'
+        elif self._incoming == '重连中':
+            warning = '对方字幕正在重连，这段话可能缺失。'
+        self.notice.setVisible(bool(warning))
+        self.notice.setText(warning)
         self.zoom.setVisible(not (idle and issue and self.transcript.document().isEmpty()))
         self.dot.set(self.colors[tone], state in ("live", "error"))
         self.status.setText(title)
@@ -515,11 +608,20 @@ class Window(QMainWindow):
         self.demo.setVisible(idle)
         if idle and not self._sample:
             doc = self.transcript.document()
-            self.sample_note.setText(_SAMPLE if doc.isEmpty() else f"{doc.blockCount()} 条字幕 · 仅在此窗口保留")
-            self.sample_note.setToolTip("" if doc.isEmpty() else "最多保留 200 条。关闭窗口、开始新会话或试听样本后清空。")
+            self.sample_note.setText('仅耳机试听' if doc.isEmpty() else f'{doc.blockCount()} 条字幕')
+            self.sample_note.setToolTip(_SAMPLE if doc.isEmpty() else '最多保留 200 条。关闭窗口、开始新会话或试听样本后清空。')
         self.sample_note.setVisible(idle and not self._sample)
-        self.mute.setVisible(state == "live" and both)
-        self.mute.setText("恢复我的麦克风" if self.mute.isChecked() else "静音我的麦克风")
+        self.mute.setVisible(state == 'live' and both)
+        self.mute.setText('恢复本机译出' if self.mute.isChecked() else '静音本机译出')
+        if state == 'live' and both:
+            shortcut = (f'{MUTE_SHORTCUT} 切换本机译出' if self.hotkey_available else
+                        '全局快捷键不可用，请用窗口按钮')
+            self.footer.setText(f'{shortcut} · 不控制会议软件静音')
+        else:
+            self.footer.setText('字幕仅在本人桌面显示 · 通话音频发送至 Gemini · 不保存录音')
+        if self.overlay:
+            self.overlay.set_status('合成样本' if self._sample else self._incoming, self._outgoing,
+                                    self.mute.isChecked(), warning)
         if idle:
             self.primary.setText("开始同传" if both else "开始字幕")
             ready = self.meeting.currentData() is not None and (not both or (
@@ -531,10 +633,7 @@ class Window(QMainWindow):
 
     def _toggle(self):
         if self._state in ("idle", "error"):
-            both = self.duplex.isChecked()
-            options = {"mic": self.mic.currentData() if both else None,
-                       "meeting": self.meeting.currentData(),
-                       "cable": self.cable.currentData() if both else None}
+            options = self.selection()
             self.set_state("starting")
             self.start_requested.emit(options)
         else:

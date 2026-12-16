@@ -19,7 +19,7 @@ def _lib():
         ('MBStartCapture', ptr, [number, string, _Cancelled, ptr, number]),
         ('MBStartHardware', ptr, [string, string, _Cancelled, ptr, number]),
         ('MBRead', number, [ptr, ptr, number, ptr, number]),
-        ('MBPlay', None, [ptr, ptr, number]), ('MBClear', None, [ptr]), ('MBStop', None, [ptr]),
+        ('MBPlay', number, [ptr, ptr, number]), ('MBClear', None, [ptr]), ('MBStop', None, [ptr]),
         ('MBTestCrypto', number, []), ('MBHasKey', number, []),
         ('MBGetKey', ptr, []), ('MBSetKey', number, [string]),
         ('MBProtect', ptr, [ptr, number, ct.POINTER(number)]),
@@ -55,13 +55,22 @@ def _start(function, *args):
     return handle
 
 
+def _identifier(value):
+    # Never let a NUL-terminated C string silently select a different device or app.
+    if not isinstance(value, str) or not value or '\0' in value:
+        raise ValueError('请明确选择有效的音频设备或会议应用。')
+    return value.encode()
+
+
 def open_capture(pid, bundle, cancelled):
-    return _start(_lib().MBStartCapture, pid, bundle.encode(), _Cancelled(cancelled))
+    return _start(_lib().MBStartCapture, pid, _identifier(bundle), _Cancelled(cancelled))
 
 
 def open_hardware(mic, output, cancelled):
-    return _start(_lib().MBStartHardware, mic.encode() if mic is not None else None, output.encode(),
-                  _Cancelled(cancelled))
+    if mic is None and output is None:
+        raise ValueError('请明确选择有效的音频设备。')
+    return _start(_lib().MBStartHardware, _identifier(mic) if mic is not None else None,
+                  _identifier(output) if output is not None else None, _Cancelled(cancelled))
 
 
 def read(handle):
@@ -70,11 +79,14 @@ def read(handle):
     length = _lib().MBRead(handle, data, len(data), error, len(error))
     if length < 0:
         raise RuntimeError(error.value.decode('utf-8', 'replace') or '音频设备已断开。')
+    if length and length != len(data):
+        raise RuntimeError('音频采集帧不完整，请重新开始。')
     return data.raw if length else b''
 
 
 def play(handle, pcm):
-    _lib().MBPlay(handle, pcm, len(pcm))
+    if _lib().MBPlay(handle, pcm, len(pcm)):
+        return False
 
 
 def clear(handle):

@@ -4,6 +4,7 @@ import json
 import sys
 import threading
 import wave
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QObject, QThread, QTimer, QUrl, Qt, Signal, Slot
@@ -11,21 +12,24 @@ from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
 from duologue import __version__
+from duologue.audition import audition
 from duologue.glossary import Glossary, PATH as GLOSSARY_PATH, simplify
 from duologue.glossary_dialog import GlossaryDialog
+from duologue.hotkey import MuteHotkey
 from duologue.live import Call, CallError, credential_available, tls_context
+from duologue.preflight import PreflightDialog
 from duologue.ui import WINDOW_TITLE, Window
 
 MACOS = sys.platform == 'darwin'
 if MACOS:
     from duologue import mac_native
-    from duologue.mac_audio import devices, PreviewPlayer
+    from duologue.mac_audio import devices, probe_inputs, PreviewPlayer
 else:
     import win32api
     import win32event
     import win32gui
     import winerror
-    from duologue.audio import devices
+    from duologue.audio import devices, headphone_names, probe_inputs
     from duologue.live import set_windows_key
 
 SAMPLES = (Path(sys._MEIPASS) / 'samples' if getattr(sys, 'frozen', False)
@@ -74,14 +78,13 @@ def _preview_player(cancel):
         return PreviewPlayer(cancel)
     import sounddevice as sd
 
-    # Never route a preview to a virtual microphone, even when Windows defaults to it.
-    phones = [d for d in sd.query_devices() if d['max_output_channels'] and
-              sd.query_hostapis(d['hostapi'])['name'] == 'Windows WASAPI' and
-              ('rog delta' in d['name'].lower() or '耳机' in d['name'] or 'headphone' in d['name'].lower()) and
-              not any(w in d['name'].lower() for w in ('cable', 'virtual', 'voicemeeter'))]
-    if not phones:
-        raise CallError('未找到实体耳机，请连接耳机后再试听。')
-    device = next((d for d in phones if 'rog delta' in d['name'].lower()), phones[0])
+    # A friendly name alone can be changed on virtual endpoints. Never use the default.
+    hardware = headphone_names()
+    phones = [d for d in sd.query_devices() if d['max_output_channels'] and d['name'] in hardware and
+              sd.query_hostapis(d['hostapi'])['name'] == 'Windows WASAPI']
+    if len(phones) != 1:
+        raise CallError('请只连接一副可识别的实体耳机，再试一次。')
+    device = phones[0]
     return sd.RawOutputStream(device=device['index'], samplerate=24000, channels=1, dtype='int16',
                               extra_settings=sd.WasapiSettings(auto_convert=True))
 
@@ -108,13 +111,15 @@ def preview(cancel, caption):
 
 class Worker(QThread):
     status = Signal(str, str)
+    routes = Signal(str, str, str)
     line = Signal(str, str, str, bool)
 
     def __init__(self, options, glossary):
         super().__init__()
         self.cancel = threading.Event()
         self.error = ''
-        self.call = Call(options, self.status.emit, self.line.emit, glossary) if options else None
+        self.call = (Call(options, self.status.emit, self.line.emit, glossary, routes=self.routes.emit)
+                     if options else None)
 
     def run(self):
         try:
@@ -152,7 +157,11 @@ class Controller(QObject):
     def __init__(self, window, glossary_path=GLOSSARY_PATH):
         super().__init__(window)
         self.window = window
-        self.worker = self.scan = None
+        self.worker = self.scan = self.check_dialog = None
+        self.shutting_down = False
+        self.hotkey = MuteHotkey(self)
+        self.hotkey.triggered.connect(self.toggle_mute)
+        window.preflight.clicked.connect(self.check_devices)
         self.credential_ready = False
         self.glossary_path = glossary_path
         self.glossary = None
@@ -187,7 +196,7 @@ class Controller(QObject):
     @Slot()
     @Slot(str)
     def edit_glossary(self, selected=''):
-        if self.worker:
+        if self.worker or self.check_dialog:
             return
         if self.glossary is None:
             self.load_glossary()
@@ -199,8 +208,30 @@ class Controller(QObject):
             self.load_glossary()
         editor.deleteLater()
 
+    @Slot()
+    def check_devices(self):
+        if self.worker or self.check_dialog or self.shutting_down:
+            return
+        w = self.window
+        options = dict(w.selection(), duplex=w.duplex.isChecked())
+        snapshot = None if w._scan_error else w._devices
+        listen = partial(audition, probe_inputs=probe_inputs, preview_player=_preview_player)
+        dialog = self.check_dialog = PreflightDialog(w, options, snapshot, probe_inputs, listen)
+        self.timer.stop()
+        if self.scan:
+            self.scan.stale = True
+        try:
+            dialog.exec()
+        finally:
+            dialog.shutdown()
+            dialog.deleteLater()
+            self.check_dialog = None
+            if not self.shutting_down:
+                self.timer.start()
+                self.refresh()
+
     def refresh(self, manual=True):
-        if self.worker or self.scan or QApplication.activePopupWidget():
+        if self.worker or self.scan or self.check_dialog or self.shutting_down or QApplication.activePopupWidget():
             return
         self.scan = DeviceScan(self, self.credential_ready and not manual)
         self.scan.finished.connect(self.scanned)
@@ -222,7 +253,7 @@ class Controller(QObject):
 
     @Slot(object)
     def start(self, options):
-        if self.worker:
+        if self.worker or self.check_dialog or self.shutting_down:
             return
         self.timer.stop()
         if self.scan:
@@ -230,7 +261,11 @@ class Controller(QObject):
         task = self.worker = Worker(options, self.glossary)
         task.line.connect(self.on_line)
         task.status.connect(self.on_status)
+        task.routes.connect(self.on_routes)
         task.finished.connect(self.finished)
+        if options and MACOS:
+            permissions = '屏幕与系统音频录制' + ('及麦克风' if options['mic'] is not None else '')
+            self.window.set_state('starting', f'正在连接，首次请允许{permissions}权限。')
         task.start()
 
     @Slot(str, str, str, bool)
@@ -241,15 +276,31 @@ class Controller(QObject):
     @Slot(str, str)
     def on_status(self, name, detail):
         if self.worker and not self.worker.cancel.is_set():
+            if (name == 'live' and self.worker.call and self.worker.call.duplex
+                    and self.window.hotkey_available is None):
+                self.window.hotkey_available = self.hotkey.register()
             self.window.set_state(name, detail)
+
+    @Slot(str, str, str)
+    def on_routes(self, incoming, outgoing, warning):
+        if self.worker and not self.worker.cancel.is_set():
+            self.window.set_routes(incoming, outgoing, warning)
 
     @Slot()
     def finished(self):
         task, self.worker = self.worker, None
+        self.hotkey.unregister()
         self.window.set_state('error' if task.error else 'idle', task.error)
         task.deleteLater()
-        self.timer.start()
-        self.refresh()
+        if not self.shutting_down:
+            self.timer.start()
+            self.refresh()
+
+    @Slot()
+    def toggle_mute(self):
+        if (self.worker and self.worker.call and self.worker.call.duplex
+                and not self.worker.cancel.is_set() and self.window._state == 'live'):
+            self.window.mute.click()
 
     @Slot(bool)
     def mute(self, muted):
@@ -258,12 +309,17 @@ class Controller(QObject):
 
     @Slot()
     def stop(self):
+        self.hotkey.unregister()
         if self.worker:
             self.worker.stop()
 
     @Slot()
     def shutdown(self):
+        self.shutting_down = True
         self.timer.stop()
+        self.hotkey.unregister()
+        if self.check_dialog:
+            self.check_dialog.shutdown()
         if self.scan:
             self.scan.stale = True
             self.scan.wait()
@@ -273,7 +329,7 @@ class Controller(QObject):
 
     @Slot()
     def set_key(self):
-        if self.worker:
+        if self.worker or self.check_dialog:
             return
         dialog = QInputDialog(self.window)
         dialog.setWindowTitle('Gemini API 密钥')
@@ -369,6 +425,18 @@ def check_package():
                 return 4
     if QIcon(str(_resource('assets', 'icon.png'))).isNull():
         return 7
+    # Exercise both optional surfaces without opening devices, registering keys or connecting.
+    check = PreflightDialog(window, dict(window.selection(), duplex=True), window._devices,
+                            probe_inputs, partial(audition, probe_inputs=probe_inputs, preview_player=_preview_player))
+    if check.worker is not None or check.confirmation is not None:
+        return 8
+    check.shutdown()
+    window.set_state('demo')
+    window.caption('them', 'Test', '测试', True)
+    window.compact.click()
+    if not window.overlay or not window.overlay.isVisible():
+        return 9
+    window.restore_window()
     return 0
 
 
@@ -391,6 +459,8 @@ def main():
             if win32api.GetLastError() != winerror.ERROR_ALREADY_EXISTS:
                 continue
             hwnd = win32gui.FindWindow(None, title)
+            if title == WINDOW_TITLE and hwnd and not win32gui.IsWindowVisible(hwnd):
+                hwnd = win32gui.FindWindow(None, 'Duologue · 会议字幕') or hwnd
             if hwnd:
                 win32gui.ShowWindow(hwnd, 9)
                 try:

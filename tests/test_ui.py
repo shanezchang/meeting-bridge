@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
@@ -105,6 +105,111 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(w.guide.isVisible())
             self.assertIn('其他标签页', w.guide.text())
             self.assertIn('Gemini', w.guide.text())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows WASAPI only')
+    def test_preview_requires_a_unique_confirmed_hardware_headphone(self):
+        import sounddevice as sd
+        self.enterContext(patch.object(main, 'headphone_names', return_value={'Headphones (USB)'}))
+        apis = ['Windows WASAPI', 'MME']
+        self.enterContext(patch.object(sd, 'query_hostapis', side_effect=lambda i: {'name': apis[i]}))
+        stream = self.enterContext(patch.object(sd, 'RawOutputStream'))
+        devices = self.enterContext(patch.object(sd, 'query_devices'))
+        valid = dict(max_output_channels=2, name='Headphones (USB)', hostapi=0, index=17)
+        devices.return_value = [dict(valid, name='Headphones'), dict(valid, hostapi=1)]
+        with self.assertRaises(main.CallError):
+            main._preview_player(threading.Event())
+        devices.return_value = [valid, dict(valid, index=20)]
+        with self.assertRaises(main.CallError):
+            main._preview_player(threading.Event())
+        stream.assert_not_called()
+        devices.return_value = [dict(valid, name='CABLE Input'), valid]
+        main._preview_player(threading.Event())
+        self.assertEqual(stream.call_args.kwargs['device'], 17)
+
+    def test_preflight_snapshots_selected_input_and_pauses_discovery(self):
+        self.enterContext(patch.object(main, 'devices', return_value=DEVICES))
+        self.enterContext(patch.object(main, 'credential_available', return_value=True))
+        dialog = self.enterContext(patch.object(main, 'PreflightDialog'))
+        ctl = main.Controller(self.w, Path(self.enterContext(TemporaryDirectory())) / 'terms.dat')
+        self.addCleanup(ctl.shutdown)
+        self.pump(lambda: ctl.scan is None)
+        self.w.subtitles.click()
+        self.w.meeting.setCurrentIndex(1)
+        timer_states = []
+        dialog.return_value.exec.side_effect = lambda: timer_states.append(ctl.timer.isActive())
+        self.w.preflight.click()
+        self.assertEqual(timer_states, [False])
+        self.assertTrue(ctl.timer.isActive())
+        self.assertEqual(dialog.call_args.args[1], dict(meeting='42:111', mic=None, cable=None, duplex=False))
+        self.assertIsNone(ctl.worker)
+        dialog.return_value.shutdown.assert_called_once()
+
+    def test_virtual_speaker_blocks_only_matching_duplex_session(self):
+        w = self.w
+        w.set_devices(dict(DEVICES, cable_meetings=['42:111']))
+        w.meeting.setCurrentIndex(1)
+        self.assertFalse(w.primary.isEnabled())
+        self.assertIn('扬声器', w.detail.text())
+        w.subtitles.click()
+        self.assertTrue(w.primary.isEnabled())
+        w.duplex.click()
+        w.meeting.setCurrentIndex(2)
+        self.assertTrue(w.primary.isEnabled())
+
+    def test_overlay_and_hotkey_share_one_session_and_stop(self):
+        self.enterContext(patch.object(main, 'devices', return_value=DEVICES))
+        self.enterContext(patch.object(main, 'credential_available', return_value=True))
+        hotkey = self.enterContext(patch.object(main, 'MuteHotkey')).return_value
+        hotkey.register.return_value = True
+        w = self.w
+        ctl = main.Controller(w, Path(self.enterContext(TemporaryDirectory())) / 'terms.dat')
+        self.addCleanup(ctl.shutdown)
+        self.pump(lambda: ctl.scan is None)
+        worker = Mock(cancel=threading.Event(), error='')
+        ctl.worker = worker
+        worker.call.duplex = True
+        w.set_state('starting')
+        ctl.on_status('live', '已连接')
+        ctl.on_routes('已连接', '已连接', '')
+        self.assertIn('不控制会议', w.footer.text())
+        self.assertTrue(w.compact.isVisible())
+        w.caption('them', 'First', '第一句', True)
+        w.caption('them', 'Draft', '草稿', False)
+        w.compact.click()
+        self.addCleanup(w.restore_window)
+        overlay = w.overlay
+        self.assertTrue(overlay.isVisible())
+        self.assertFalse(w.isVisible())
+        w.caption('me', '不显示', 'Not shown', True)
+        w.caption('them', 'Second', '第二句', True)
+        self.assertEqual(overlay._lines, (('First', '第一句'), ('Second', '第二句')))
+        ctl.toggle_mute()
+        worker.call.mute.assert_called_with(True)
+        self.assertTrue(w.mute.isChecked())
+        overlay.mute_requested.emit()
+        worker.call.mute.assert_called_with(False)
+        ctl.on_status('live', '正在连接')
+        ctl.on_routes('已连接', '重连中', '')
+        self.assertEqual(w.status.text(), '重连中')
+        self.assertIn('暂停发言', overlay._warning.text())
+        ctl.on_routes('已连接', '已连接', '中断时请重说')
+        self.assertIn('重说', overlay._warning.text())
+        hotkey.register.assert_called_once()
+        overlay.close()
+        self.assertTrue(w.isVisible())
+        self.assertIsNone(w.overlay)
+        self.assertIn('第二句', w.transcript.toPlainText())
+        w.compact.click()
+        w.overlay.stop_requested.emit()
+        self.assertTrue(w.isVisible())
+        self.assertIsNone(w.overlay)
+        self.assertEqual(w._state, 'stopping')
+        worker.stop.assert_called_once()
+        hotkey.unregister.assert_called_once()
+        ctl.finished()
+        self.assertFalse(w.notice.isVisible())
+        w.set_state('starting')
+        self.assertFalse(w._recent)
 
     def test_no_hardware(self):
         w = self.w

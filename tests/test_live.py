@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import os
+from types import SimpleNamespace
 import unittest
 import wave
 from pathlib import Path
@@ -98,6 +99,118 @@ async def until(predicate, seconds=3):
     async with asyncio.timeout(seconds):
         while not predicate():
             await asyncio.sleep(.01)
+
+
+class StreamTimingTests(unittest.IsolatedAsyncioTestCase):
+    source = {'languageCode': 'zh-Hans', 'text': '交货时间是周二上午十点。'}
+    target = {'languageCode': 'en', 'text': 'Delivery is Tuesday at ten.'}
+
+    async def asyncSetUp(self):
+        self.lines, self.warnings, self.played = [], [], []
+        self.ws = Socket()
+        await self.ws.recv()
+        self.now = 0.0
+        self.enterContext(patch.object(live, 'time', SimpleNamespace(monotonic=lambda: self.now)))
+        recv = self.ws.recv
+
+        async def next_frame():
+            data = await recv()
+            self.now += .05
+            return data
+
+        self.ws.recv = next_frame
+
+    def audio(self, count, sample=1):
+        frame = bytes((sample, 0)) * 1200
+        for _ in range(count):
+            self.ws.frame(modelTurn={'parts': [{'inlineData': {
+                'mimeType': 'audio/pcm;rate=24000', 'data': base64.b64encode(frame).decode()}}]})
+        return frame * count
+
+    async def receive(self, **callbacks):
+        self.ws.frames.put_nowait(json.dumps({'goAway': {}}))
+        await asyncio.wait_for(live._receive(self.ws, 'me', lambda *line: self.lines.append(line),
+                                            self.played.append, on_gap=self.warnings.append, **callbacks), 3)
+
+    async def test_late_translation_keeps_1050ms_and_1100ms(self):
+        expected = b''
+        for n in (20, 21, 22):
+            self.ws.frame(inputTranscription=self.source)
+            expected += self.audio(n, n)
+            self.ws.frame(outputTranscription=self.target, turnComplete=True)
+        await self.receive()
+        self.assertEqual(b''.join(self.played), expected)
+        self.assertEqual(sum(x[-1] for x in self.lines), 3)
+        self.assertFalse(self.warnings)
+
+    async def test_three_seconds_of_audio_after_final_text(self):
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        expected = self.audio(60)
+        self.ws.frame(turnComplete=True)
+        await self.receive()
+        self.assertEqual(b''.join(self.played), expected)
+        self.assertEqual([line[2] for line in self.lines if line[-1]], [self.target['text']])
+        self.assertFalse(self.warnings)
+
+    async def test_fresh_source_after_caption_timeout_needs_fresh_language_checks(self):
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        first = self.audio(46)
+        self.ws.frame(inputTranscription={'text': '不能沿用之前的授权'})
+        self.audio(2, 9)
+        self.ws.frame(turnComplete=True)
+        await self.receive()
+        self.assertEqual(b''.join(self.played), first)
+        self.assertTrue(self.warnings)
+
+    async def test_orphan_audio_cannot_leak_or_block_next_verified_utterance(self):
+        self.audio(1, 99)
+        self.ws.frame(inputTranscription={'text': ' '})
+        self.audio(1, 98)
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        expected = self.audio(3, 2)
+        self.ws.frame(turnComplete=True)
+        await self.receive()
+        self.assertEqual(b''.join(self.played), expected)
+
+    async def test_unconfirmed_overflow_never_sends_orphaned_tail(self):
+        self.ws.frame(inputTranscription=self.source)
+        self.audio(64)
+        self.ws.frame(outputTranscription=self.target)
+        self.audio(2)
+        self.ws.frame(turnComplete=True)
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        expected = self.audio(2, 7)
+        self.ws.frame(turnComplete=True)
+        await self.receive()
+        self.assertEqual(b''.join(self.played), expected)
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn('重说', self.warnings[0])
+
+    async def test_interrupted_turn_discards_pending_audio(self):
+        self.ws.frame(inputTranscription=self.source)
+        self.audio(6)
+        self.ws.frame(interrupted=True)
+        self.ws.frame(turnComplete=True)
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        expected = self.audio(1, 12)
+        self.ws.frame(turnComplete=True)
+        interrupted = []
+        await self.receive(on_interrupt=lambda: interrupted.append(True))
+        self.assertEqual(interrupted, [True])
+        self.assertEqual(len(self.warnings), 1)
+        self.assertEqual(self.played, [expected])
+
+    async def test_planned_rotation_drains_current_audio_only(self):
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        expected = self.audio(2)
+        self.ws.frames.put_nowait(json.dumps({'goAway': {'timeLeft': '45s'}}))
+        expected += self.audio(5, 2)
+        self.ws.frame(turnComplete=True)
+        self.ws.frame(inputTranscription=self.source, outputTranscription=self.target)
+        self.audio(1, 3)
+        await self.receive()
+        self.assertEqual(b''.join(self.played), expected)
+        self.assertFalse(self.warnings)
 
 
 class TestCalls(unittest.IsolatedAsyncioTestCase):
@@ -208,6 +321,16 @@ class TestCalls(unittest.IsolatedAsyncioTestCase):
         self.call.stop()
         await self.task
 
+    async def test_repeated_wrong_language_has_bounded_retries(self):
+        dev = await self.open(False)
+        for count in range(1, 5):
+            await until(lambda: len(self.sockets) == count and self.sockets[-1].sent)
+            self.sockets[-1].answer(b'bad!', '测试', source=('ja', '日本語'))
+        with self.assertRaisesRegex(live.CallError, '语种'):
+            await asyncio.wait_for(self.task, 3)
+        self.assertTrue(dev.stopped)
+        self.assertEqual(len(self.sockets), 4)
+
     async def test_reject_wrong_script_or_language_and_untagged_audio(self):
         for leg, src, dst in [('me', ('zh-Hans', '我あ正在测试'), ('en', 'Testing')),
                               ('me', ('th', 'อันนี้'), ('en', 'This')),
@@ -239,6 +362,90 @@ class TestCalls(unittest.IsolatedAsyncioTestCase):
         await task
         self.assertEqual(out, [b'ab'])
         self.assertEqual(self.lines[-1], ('me', '会议', 'Meeting.', True))
+
+    async def test_connection_probe_never_sends_audio_or_user_terms(self):
+        import threading
+        with patch.object(live, 'AudioIO', side_effect=AssertionError):
+            await live.check_connection(threading.Event())
+        self.assertEqual(len(self.sockets), 1)
+        ws = self.sockets[0]
+        self.assertTrue(ws.closed)
+        self.assertEqual(ws.sent, [json.loads(live._setup('them'))])
+        self.assertNotIn('customVocabulary', ws.sent[0]['setup']['inputAudioTranscription'])
+        cancel = threading.Event()
+        cancel.set()
+        await live.check_connection(cancel)
+        self.assertEqual(len(self.sockets), 1)
+
+    async def test_reconnect_uses_only_own_handle_and_does_not_replay_the_gap(self):
+        dev = await self.open()
+        routes = []
+        self.call.routes = lambda *state: routes.append(state)
+        mine = next(s for s in self.sockets if s.sent[0]['setup']['generationConfig']['translationConfig']['targetLanguageCode'] == 'en')
+        other = next(s for s in self.sockets if s is not mine)
+        for ws, handle in ((mine, 'ours'), (other, 'theirs')):
+            ws.frames.put_nowait(json.dumps({'sessionResumptionUpdate': {'resumable': True, 'newHandle': handle}}))
+        replacement = Socket()
+        await replacement.recv()  # deliberately delay setupComplete
+        self.enterContext(patch.object(live.websockets, 'connect', return_value=replacement))
+        mine.frames.put_nowait(json.dumps({'goAway': {}}))
+        await until(lambda: replacement.sent)
+        self.assertFalse(self.call.ready)
+        self.assertEqual(routes[-1][:2], ('已连接', '重连中'))
+        self.assertEqual(replacement.sent[0]['setup']['sessionResumption'], {'handle': 'ours'})
+        self.assertFalse(other.closed)
+        for _ in range(6):
+            dev.mic(b'gap')
+        other.answer(b'not sent', '仍有字幕')
+        await until(lambda: self.lines)
+        replacement.frames.put_nowait(json.dumps({'setupComplete': {}}))
+        await until(lambda: self.call.ready)
+        self.assertIn('重说', routes[-1][2])
+        dev.mic(b'new')
+        await until(lambda: len(replacement.sent) > 1)
+        self.assertEqual([base64.b64decode(m['realtimeInput']['audio']['data']) for m in replacement.sent[1:]], [b'new'])
+        self.call.stop()
+        await self.task
+
+    async def test_nonresumable_event_revokes_token(self):
+        await self.open(False)
+        old = self.sockets[0]
+        for resumable in (True, False):
+            old.frames.put_nowait(json.dumps({'sessionResumptionUpdate': {'resumable': resumable, 'newHandle': 'stale'}}))
+        old.frames.put_nowait(json.dumps({'goAway': {}}))
+        await until(lambda: len(self.sockets) == 2 and self.sockets[1].sent)
+        self.assertEqual(self.sockets[1].sent[0]['setup']['sessionResumption'], {})
+        self.call.stop()
+        await self.task
+
+    async def test_rejected_resume_retries_a_clean_setup(self):
+        await self.open(False)
+        old = self.sockets[0]
+        rejected, replacement = Socket(), Socket()
+        await rejected.recv()
+        rejected.frames.put_nowait(json.dumps({'error': {'message': 'not for display'}}))
+        self.enterContext(patch.object(live.websockets, 'connect', side_effect=[rejected, replacement]))
+        old.frames.put_nowait(json.dumps({'sessionResumptionUpdate': {'resumable': True, 'newHandle': 'expired'}}))
+        old.frames.put_nowait(json.dumps({'goAway': {}}))
+        await until(lambda: replacement.sent and self.call.ready)
+        self.assertEqual(rejected.sent[0]['setup']['sessionResumption'], {'handle': 'expired'})
+        self.assertEqual(replacement.sent[0]['setup']['sessionResumption'], {})
+        self.call.stop()
+        await self.task
+
+    async def test_playback_overflow_is_visible_and_cleared(self):
+        dev = await self.open()
+        routes = []
+        self.call.routes = lambda *state: routes.append(state)
+        dev.output.extend(b'old')
+        dev.play = lambda _: False
+        mine = next(s for s in self.sockets if s.sent[0]['setup']['generationConfig']['translationConfig']['targetLanguageCode'] == 'en')
+        mine.answer(b'sample', 'Test')
+        await until(lambda: routes)
+        self.assertIn('积压', routes[-1][2])
+        self.assertFalse(dev.output)
+        self.call.stop()
+        await self.task
 
     async def test_caption_only_and_process_exit(self):
         dev = await self.open(False)

@@ -21,6 +21,14 @@ jobs:
       - name: Build and verify x64 application
         shell: pwsh
         run: ./scripts/build.ps1
+      - name: Run offline desktop regression tests
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          uv run --locked --group build python -E -s -B -X utf8 -m unittest -v
+          tests.test_live.WindowsKeyTests tests.test_live.StreamTimingTests tests.test_live.TestCalls
+          tests.test_ui tests.test_glossary tests.test_overlay tests.test_hotkey tests.test_preflight tests.test_audition
       - name: Package release archive
         shell: pwsh
         run: |

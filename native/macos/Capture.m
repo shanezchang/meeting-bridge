@@ -74,6 +74,7 @@ static NSString *MBStreamError(NSError *error) {
     if (![MBAppBundle(app) isEqualToString:bundle]) return MBMissingApp;
 
     // This is the first operation that may prompt. A late result cannot start a stream.
+    if (cancelled()) return @"已取消启动。";
     dispatch_semaphore_t fetched = dispatch_semaphore_create(0);
     __block SCShareableContent *content = nil;
     __block NSError *queryError = nil;
@@ -83,7 +84,8 @@ static NSString *MBStreamError(NSError *error) {
             queryError = error;
             dispatch_semaphore_signal(fetched);
         }];
-    if (!MBWaitForStart(fetched, 8000, cancelled)) return [@"获取可回采应用超时。" stringByAppendingString:MBPermission];
+    if (!MBWaitForStart(fetched, 60000, cancelled))
+        return cancelled() ? @"已取消启动。" : [@"获取可回采应用超时。" stringByAppendingString:MBPermission];
     if (queryError || !content) return MBStreamError(queryError);
 
     SCRunningApplication *selected = nil;
@@ -108,6 +110,8 @@ static NSString *MBStreamError(NSError *error) {
     SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
     dispatch_queue_t queue = dispatch_queue_create("meeting-bridge.app-audio", DISPATCH_QUEUE_SERIAL);
     NSError *error = nil;
+    if (cancelled()) return @"已取消启动。";
+    if (app.terminated) return MBMissingApp;
     if (![stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:queue error:&error])
         return MBStreamError(error);
 
@@ -125,7 +129,8 @@ static NSString *MBStreamError(NSError *error) {
         if (![weakSelf report:current failure:message] && !failure)
             [current stopCaptureWithCompletionHandler:nil];
     }];
-    if (!MBWaitForStart(started, 4000, cancelled)) return [@"启动应用音频回采超时。" stringByAppendingString:MBPermission];
+    if (!MBWaitForStart(started, 4000, cancelled))
+        return cancelled() ? @"已取消启动。" : [@"启动应用音频回采超时。" stringByAppendingString:MBPermission];
     @synchronized (self) {
         _starting = nil;
         return app.terminated ? MBMissingApp : _failure;

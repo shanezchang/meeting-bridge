@@ -36,7 +36,9 @@ xcrun --sdk macosx clang -dynamiclib -arch arm64 -mmacosx-version-min=14.0 \
     -o "$root/build/macos/libDuologue.dylib"
 
 uv sync --locked --group build
-uv run --locked --group build python -E -s -B -X utf8 -m unittest -v tests.test_mac tests.test_live.TestCalls
+uv run --locked --group build python -E -s -B -X utf8 -m unittest -v \
+    tests.test_mac tests.test_live.TestCalls tests.test_live.StreamTimingTests \
+    tests.test_audition tests.test_hotkey tests.test_overlay tests.test_preflight
 uv run --locked --group build python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/packaging/Duologue.spec"
 app="$dest/Duologue.app"
 for binary in "$app/Contents/MacOS/Duologue" "$app/Contents/Frameworks/libDuologue.dylib"; do
@@ -48,7 +50,9 @@ done
 icon_name="$(/usr/bin/plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")"
 [[ -f "$app/Contents/Resources/$icon_name" ]]
 [[ "$(/usr/bin/plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == Duologue ]]
-[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$(uv version --short)" ]]
+version="$(uv version --short)"
+[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]]
+[[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == "$version" ]]
 [[ -n "$(/usr/bin/plutil -extract NSHumanReadableCopyright raw "$app/Contents/Info.plist")" ]]
 [[ "$(/usr/bin/plutil -extract LSApplicationCategoryType raw "$app/Contents/Info.plist")" == public.app-category.productivity ]]
 QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/Duologue" --self-check

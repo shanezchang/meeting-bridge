@@ -43,9 +43,130 @@ class MacAudioTests(unittest.TestCase):
         self.bridge.open_capture.assert_not_called()
         self.bridge.open_hardware.assert_not_called()
 
+    def test_probe_only_pulls_selected_sources_on_the_calling_thread(self):
+        caller = threading.current_thread()
+        packets = {101: b'R' * 2400, 102: b'M' * 2400}
+        for mic, meeting, handles in [('mic-uid', None, [102]), (None, self.token, [101]),
+                                      ('mic-uid', self.token, [101, 102])]:
+            with self.subTest(mic=mic, meeting=meeting):
+                self.bridge.reset_mock()
+                self.bridge.read.side_effect = packets.__getitem__
+                received = {}
+
+                def accept(source, frame):
+                    self.assertIs(threading.current_thread(), caller)
+                    self.assertNotIn(source, received)
+                    received[source] = frame
+
+                mac_audio.probe_inputs(mic, meeting, lambda b: accept(102, b), lambda b: accept(101, b),
+                                       lambda: len(received) == len(handles))
+                self.assertEqual(received, {h: packets[h] for h in handles})
+                if meeting:
+                    self.assertEqual(self.bridge.open_capture.call_args.args[:2], (12345, 'us.zoom.xos'))
+                else:
+                    self.bridge.open_capture.assert_not_called()
+                if mic:
+                    self.assertEqual(self.bridge.open_hardware.call_args.args[:2], ('mic-uid', None))
+                else:
+                    self.bridge.open_hardware.assert_not_called()
+                self.assertEqual([c.args[0] for c in self.bridge.stop.call_args_list], handles[::-1])
+                self.bridge.devices.assert_not_called()
+                self.bridge.applications.assert_not_called()
+                self.bridge.play.assert_not_called()
+                self.bridge.clear.assert_not_called()
+
+    def test_probe_requires_a_valid_explicit_source_and_never_falls_back(self):
+        with self.assertRaises(ValueError):
+            mac_audio.probe_inputs(None, None, None, None, lambda: False)
+        mac_audio.probe_inputs('mic', self.token, None, None, lambda: True)
+        self.process.create_time.return_value = 13
+        with self.assertRaisesRegex(RuntimeError, '重新选择'):
+            mac_audio.probe_inputs('mic', self.token, None, None, lambda: False)
+        self.bridge.open_capture.assert_not_called()
+        self.bridge.open_hardware.assert_not_called()
+
+    def test_probe_cancel_during_permissions_closes_late_handle_before_reading(self):
+        cancelled = threading.Event()
+
+        def authorized_late(pid, bundle, stop):
+            cancelled.set()
+            self.assertTrue(stop())
+            return 101
+
+        self.bridge.open_capture.side_effect = authorized_late
+        mac_audio.probe_inputs('mic', self.token, None, None, cancelled.is_set)
+        self.bridge.open_hardware.assert_not_called()
+        self.bridge.read.assert_not_called()
+        self.bridge.stop.assert_called_once_with(101)
+
+    def test_probe_target_exit_interrupts_second_permission(self):
+        def request_mic(mic, output, stop):
+            self.process.is_running.return_value = False
+            self.assertTrue(stop())
+            raise RuntimeError('已取消启动。')
+
+        self.bridge.open_hardware.side_effect = request_mic
+        with self.assertRaisesRegex(RuntimeError, '退出'):
+            mac_audio.probe_inputs('mic', self.token, None, None, lambda: False)
+        self.bridge.read.assert_not_called()
+        self.bridge.stop.assert_called_once_with(101)
+
+    def test_probe_rechecks_identity_after_permissions_and_stops_both_sources(self):
+        self.process.create_time.side_effect = [12.25, 13]
+        with self.assertRaisesRegex(RuntimeError, '重新选择'):
+            mac_audio.probe_inputs('mic', self.token, None, None, lambda: False)
+        self.bridge.read.assert_not_called()
+        self.assertEqual([c.args[0] for c in self.bridge.stop.call_args_list], [102, 101])
+
+    def test_probe_silent_application_does_not_fake_frames_or_miss_exit(self):
+        def read(handle):
+            self.process.is_running.return_value = False
+            return b''
+
+        self.bridge.read.side_effect = read
+        with patch.object(mac_audio, 'time') as clock, self.assertRaisesRegex(RuntimeError, '退出'):
+            clock.monotonic.side_effect = [1., 1., 1.2, 1.3]
+            mac_audio.probe_inputs(None, self.token, None, self.remote.append, lambda: False)
+        self.assertFalse(self.remote)
+        self.bridge.stop.assert_called_once_with(101)
+
+    def test_probe_waits_five_seconds_for_first_frame_only_after_authorization(self):
+        with patch.object(mac_audio, 'time') as clock:
+            clock.monotonic.return_value = 0
+
+            def authorize(pid, bundle, stop):
+                clock.monotonic.return_value = 55
+                return 101
+
+            def advance(delay):
+                clock.monotonic.return_value += 1
+
+            self.bridge.open_capture.side_effect = authorize
+            clock.sleep.side_effect = advance
+            mac_audio.probe_inputs(None, self.token, None, self.remote.append, lambda: clock.monotonic() > 60)
+            self.assertEqual(clock.monotonic(), 60)
+        self.assertFalse(self.remote)
+        self.bridge.stop.assert_called_once_with(101)
+
+    def test_probe_real_all_zero_frame_disables_first_frame_timeout(self):
+        self.bridge.read.side_effect = [bytes(2400), b'', b'R' * 2400]
+        with patch.object(mac_audio, 'time') as clock:
+            clock.monotonic.side_effect = [0., 0., 6., 7.]
+            mac_audio.probe_inputs(None, self.token, None, self.remote.append, lambda: len(self.remote) == 2)
+        self.assertEqual(self.remote, [bytes(2400), b'R' * 2400])
+
+    def test_probe_cancel_in_first_callback_does_not_deliver_more_frames(self):
+        self.bridge.read.side_effect = [b'R' * 2400]
+        mac_audio.probe_inputs('mic', self.token, self.mic.append, self.remote.append, lambda: bool(self.remote))
+        self.assertFalse(self.mic)
+        self.bridge.read.assert_called_once_with(101)
+        self.assertEqual([c.args[0] for c in self.bridge.stop.call_args_list], [102, 101])
+
     def test_stale_pid_and_partial_routes_refused(self):
         with self.assertRaises(ValueError):
             self.make(cable=None).start()
+        with self.assertRaises(ValueError):
+            self.make(mic=None).start()
         self.process.create_time.return_value = 13
         with self.assertRaisesRegex(RuntimeError, '重新选择'):
             self.make().start()
@@ -133,6 +254,21 @@ class MacAudioTests(unittest.TestCase):
         self.assertEqual(self.bridge.stop.call_count, 2)
         self.assertEqual(self.failures, ['设备已断开'])
 
+    def test_play_reports_only_the_enqueue_that_trimmed_speech(self):
+        audio = self.make()
+        with patch.object(mac_native, '_lib') as lib:
+            self.bridge.play.side_effect = mac_native.play
+            lib.return_value.MBPlay.side_effect = [0, 1, 0]
+            audio.start()
+            self.assertIsNone(audio.play(b'EN'))
+            self.assertIs(audio.play(b'EN'), False)
+            self.assertIsNone(audio.play(b'EN'))
+            with self.assertRaises(ValueError):
+                audio.play(b'x')
+            audio.stop()
+            self.assertIsNone(audio.play(b'EN'))
+            self.assertEqual(lib.return_value.MBPlay.call_count, 3)
+
     def test_preview_uses_only_verified_headphones(self):
         self.bridge.devices.return_value = {'phones': [], 'cables': [('virtual', 'BlackHole 2ch')]}
         with self.assertRaises(RuntimeError), mac_audio.PreviewPlayer(threading.Event()):
@@ -147,6 +283,30 @@ class MacAudioTests(unittest.TestCase):
 
 
 class NativeBoundaryTests(unittest.TestCase):
+    def test_input_only_ffi_sends_null_output_and_reads_complete_pcm_frames(self):
+        with patch.object(mac_native, '_lib') as lib:
+            native = lib.return_value
+            native.MBStartHardware.return_value = 102
+            handle = mac_native.open_hardware('mic-uid', None, lambda: False)
+            self.assertEqual(native.MBStartHardware.call_args.args[:2], (b'mic-uid', None))
+            self.assertEqual(handle, 102)
+            native.MBRead.side_effect = [0, 2400, 2]
+            self.assertEqual(mac_native.read(handle), b'')
+            self.assertEqual(mac_native.read(handle), bytes(2400))
+            with self.assertRaisesRegex(RuntimeError, '帧不完整'):
+                mac_native.read(handle)
+            native.MBPlay.assert_not_called()
+
+    def test_empty_and_truncated_identifiers_cannot_select_another_route(self):
+        with patch.object(mac_native, '_lib') as lib:
+            for mic, output in [(None, None), ('', None), ('mic\0suffix', None), ('mic', '')]:
+                with self.assertRaises(ValueError):
+                    mac_native.open_hardware(mic, output, lambda: False)
+            with self.assertRaises(ValueError):
+                mac_native.open_capture(12345, 'app\0suffix', lambda: False)
+            lib.return_value.MBStartHardware.assert_not_called()
+            lib.return_value.MBStartCapture.assert_not_called()
+
     def test_no_invalid_or_empty_key_is_forwarded(self):
         with patch.object(mac_native, '_lib') as lib:
             for invalid in ('', 'secret\0injection', 'two words', 'not\nvalid'):

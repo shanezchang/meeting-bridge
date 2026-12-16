@@ -21,8 +21,10 @@ BOOL MBWaitForStart(dispatch_semaphore_t event, int timeoutMs, MBCancelled cance
 char *MBApplications(void);
 char *MBDevices(void);
 void *MBStartCapture(int pid, const char *bundleID, MBCancelled cancelled, char *error, int capacity);
+// A NULL output selects input-only capture; a NULL mic selects headphone preview.
 void *MBStartHardware(const char *micUID, const char *outputUID, MBCancelled cancelled, char *error, int capacity);
-void MBPlay(void *handle, const void *pcm, int length);
+// Nonzero only if this enqueue trimmed queued or incoming speech.
+int MBPlay(void *handle, const void *pcm, int length);
 void MBClear(void *handle);
 
 int MBTestCrypto(void);

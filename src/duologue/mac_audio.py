@@ -2,6 +2,7 @@
 import os
 import threading
 import time
+from contextlib import ExitStack
 
 import psutil
 
@@ -35,14 +36,80 @@ def devices():
 
 
 def _target(token):
+    if not isinstance(token, str):
+        raise ValueError('请选择会议应用。')
     try:
         pid, _, bundle = token.split(':', 2)
         process = psutil.Process(int(pid))
         if process.pid > 1 and process.pid != os.getpid() and bundle and _token(process, bundle) == token:
             return process, bundle
-    except (ValueError, psutil.Error):
+    except (ValueError, OverflowError, psutil.Error):
         pass
     raise RuntimeError('会议应用已退出或更换，请重新选择。')
+
+
+def _exited(process):
+    try:
+        return process is not None and not process.is_running()
+    except psutil.Error:
+        return True  # fail closed, including inside the native permission wait callback
+
+
+def probe_inputs(mic, meeting, on_mic, on_remote, cancelled):
+    """Pull only selected inputs on the caller's worker; never play or synthesize frames."""
+    if mic is None and meeting is None:
+        raise ValueError('请至少选择一个实体麦克风或会议应用。')
+    if cancelled():
+        return
+    process, bundle = _target(meeting) if meeting is not None else (None, None)
+
+    def stop_start():
+        return cancelled() or _exited(process)
+
+    with ExitStack() as stack:
+        sources = []
+        try:
+            if process is not None:
+                remote = bridge.open_capture(process.pid, bundle, stop_start)
+                stack.callback(bridge.stop, remote)
+                sources.append((remote, on_remote))
+            if mic is not None and not stop_start():
+                hardware = bridge.open_hardware(mic, None, stop_start)
+                stack.callback(bridge.stop, hardware)
+                sources.append((hardware, on_mic))
+        except RuntimeError:
+            if cancelled():
+                return
+            if _exited(process):
+                raise RuntimeError('会议应用已退出，请重新选择。') from None
+            raise
+        if cancelled():
+            return
+        if process is not None:
+            _target(meeting)  # permissions may have outlived the selected process
+        # ScreenCaptureKit may emit nothing at all for a silent application.
+        # Start the no-data timeout only after permissions, never after a real frame.
+        first_frame_by = time.monotonic() + 5
+        check_at = 0
+        while not cancelled():
+            now = time.monotonic()
+            if process is not None and now >= check_at:
+                if _exited(process):
+                    raise RuntimeError('会议应用已退出，请重新选择。')
+                check_at = now + .25
+            received = False
+            for handle, callback in sources:
+                if cancelled():
+                    return
+                frame = bridge.read(handle)
+                if frame and not cancelled():
+                    first_frame_by = None
+                    callback(frame)
+                    received = True
+            if not received:
+                if first_frame_by is not None and now >= first_frame_by:
+                    return
+                time.sleep(.01)
 
 
 class AudioIO:
@@ -81,7 +148,7 @@ class AudioIO:
             while not self._stop.is_set():
                 now = time.monotonic()
                 if now >= check_at:
-                    if not process.is_running():
+                    if _exited(process):
                         raise RuntimeError('会议应用已退出，请重新选择。')
                     check_at = now + .25
                 remote = bridge.read(self._remote)
@@ -106,7 +173,7 @@ class AudioIO:
             if self._hardware and not self._stop.is_set():
                 if len(pcm) % 2:
                     raise ValueError('译音采样数据不完整。')
-                bridge.play(self._hardware, pcm)
+                return bridge.play(self._hardware, pcm)
 
     def clear(self):
         with self._lock:

@@ -32,7 +32,7 @@
 <link rel="preload" href="/assets/fonts/maple-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Duologue","url":"https://duologue-meeting.vercel.app/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 14+ (Apple Silicon); Windows 11 (x64)","softwareVersion":"1.0.2","description":"A local desktop interpreter for Mandarin–English meetings: Simplified Chinese subtitles for the other side's English, and English speech for your Mandarin through a virtual audio cable.","isAccessibleForFree":true,"license":"https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE","downloadUrl":"https://github.com/shanezchang/meeting-bridge/releases/tag/v1.0.2","author":{"@type":"Person","name":"Shane Chang","url":"https://github.com/shanezchang"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Duologue","url":"https://duologue-meeting.vercel.app/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 14+ (Apple Silicon); Windows 11 (x64)","softwareVersion":"1.1.0","description":"A local desktop interpreter for Mandarin–English meetings: Simplified Chinese subtitles for the other side's English, and English speech for your Mandarin through a virtual audio cable.","isAccessibleForFree":true,"license":"https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE","downloadUrl":"https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0","author":{"@type":"Person","name":"Shane Chang","url":"https://github.com/shanezchang"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 <script type="module" src="/assets/analytics.js"></script>
 </head>
@@ -60,7 +60,7 @@
       <div class="hero-grid">
         <div>
           <h1>Your meeting, in two languages at once.</h1>
-          <p class="lead">Duologue is a local desktop interpreter for Mandarin–English meetings. Read Simplified Chinese subtitles for the other side's English, and let your Mandarin reach the call as English speech — no bot joins, nothing is recorded.</p>
+          <p class="lead">Duologue is a local desktop interpreter for Mandarin–English meetings. Read Simplified Chinese subtitles for the other side's English, and let your Mandarin reach the call as English speech — no bot joins, no recording is saved.</p>
           <div class="actions">
             <a class="button primary" href="#download">Download Duologue</a>
             <a class="button ghost" href="https://github.com/shanezchang/meeting-bridge" rel="noopener">Source on GitHub</a>
@@ -109,7 +109,7 @@
           </ol>
         </div>
       </div>
-      <p class="note">Both routes run only while you start a session by hand. The sessions are isolated: if one side hears an unexpected language it resets that side instead of mixing into the next sentence. Mute your microphone without touching the other side's subtitles.</p>
+      <p class="note">Each direction shows its own connection status. If outgoing speech reconnects, pause and repeat anything missed. Ctrl+Alt+M on Windows or Control+Option+M on Mac pauses your outgoing interpretation without stopping incoming captions. It does not mute the meeting app.</p>
     </div>
   </section>
 
@@ -117,7 +117,7 @@
     <div class="wrap">
       <div class="section-head">
         <h2>Inside the window</h2>
-        <p class="section-lead">A small control window that stays out of the way. Idle until you start; during a call it is only the transcript.</p>
+        <p class="section-lead">Check your inputs and Gemini connection before a call. Switch to a floating window for the last three translations, or press Esc to return to the full transcript.</p>
       </div>
       <div class="window-grid">
         <dl class="features">
@@ -125,7 +125,7 @@
           <div><dt>Pick your devices</dt><dd>For two-way calls, set both the system default output and the meeting speaker to physical headphones. If either switches to the virtual cable, mute yourself in the meeting app immediately. Even after you stop Duologue, other apps can still send audio into the meeting through the cable.</dd></div>
           <div><dt>A personal glossary</dt><dd>Up to 500 entries, 100 active at once, for names and fixed translations such as 起订量 ↔ MOQ. Active terms go to Gemini as transcription vocabulary and translation hints; the file is encrypted at rest (AES-256-CBC + HMAC-SHA256 on macOS, DPAPI on Windows).</dd></div>
           <div><dt>Keys stay in the OS store</dt><dd>Click 设置密钥 (Set key) while idle. Duologue saves your Gemini API key in Windows Credential Manager or the macOS login Keychain and never displays the saved value.</dd></div>
-          <div><dt>Readable captions</dt><dd>One block per utterance with the direction first, Chinese large and English quiet. Select any word and add it to the glossary from the context menu; zoom text with Ctrl − / Ctrl +.</dd></div>
+          <div><dt>Preflight and voice preview</dt><dd>Check local input levels for five seconds, or verify Gemini without sending audio. For an English preview, confirm separately and speak Mandarin. Gemini mirrors your voice as you speak; the result plays only in headphones. No permanent voice profile is created.</dd></div>
         </dl>
         <figure class="window-figure">
           <img src="/assets/idle.png" width="560" height="612" alt="Duologue's idle window: the Duologue brand mark and name, a two-way / subtitles-only mode switch, a device panel with meeting app, microphone and virtual cable selectors, and a start button." loading="lazy">
@@ -147,7 +147,7 @@
           <ul>
             <li><strong>Selected audio</strong> — the chosen app's audio, and your microphone audio in two-way mode, streamed as 24 kHz PCM while a session is active.</li>
             <li><strong>Active glossary terms</strong> — names and preferred translations, as transcription vocabulary and translation instructions, when a session starts.</li>
-            <li><strong>Nothing else</strong> — no account, no telemetry from the app, no server of its own; the app talks only to the Gemini Live API.</li>
+            <li><strong>Optional preview</strong> — after confirmation, about five seconds of your own speech go to Gemini. No meeting audio or glossary is included in this check. Google may charge for usage.</li>
           </ul>
         </div>
       </div>
@@ -157,7 +157,7 @@
   <section id="download" class="band-dark">
     <div class="wrap">
       <div class="section-head">
-        <h2>Download Duologue 1.0.2</h2>
+        <h2>Download Duologue 1.1.0</h2>
         <p class="section-lead">Built from the tagged source. Before opening the DMG or ZIP, compare its SHA-256 with the value in SHA256SUMS on the release page.</p>
       </div>
       <div class="dl-grid">
@@ -165,16 +165,16 @@
           <span class="platform">macOS · Apple Silicon</span>
           <h3>Duologue for Mac</h3>
           <p>DMG disk image · 36 MB<br>macOS 14 or later · arm64</p>
-          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.0.2/Duologue-arm64.dmg" rel="noopener">Download DMG</a>
+          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.1.0/Duologue-arm64.dmg" rel="noopener">Download DMG</a>
         </div>
         <div class="dl">
           <span class="platform">Windows · x64</span>
           <h3>Duologue for Windows</h3>
           <p>Portable ZIP · 32 MB<br>Windows 11 · unzip and run Duologue.exe</p>
-          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.0.2/Duologue-Windows-x64.zip" rel="noopener">Download ZIP</a>
+          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.1.0/Duologue-Windows-x64.zip" rel="noopener">Download ZIP</a>
         </div>
       </div>
-      <a class="text-link" href="https://github.com/shanezchang/meeting-bridge/releases/tag/v1.0.2" rel="noopener">Release notes and SHA256SUMS →</a>
+      <a class="text-link" href="https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0" rel="noopener">Release notes and SHA256SUMS →</a>
       <div class="req-grid">
         <div>
           <h3>Before you start</h3>
@@ -190,7 +190,7 @@
             <li><strong>macOS signing:</strong> Duologue.app inside the DMG is signed ad hoc and has not been notarized by Apple. Gatekeeper may block it.</li>
             <li><strong>Interface language:</strong> the app window is in Chinese; the meeting languages are Mandarin and English.</li>
             <li><strong>Browsers:</strong> close or mute other tabs before starting. Their audio may also be sent to Gemini.</li>
-            <li><strong>Starts idle:</strong> nothing is captured until you press Start, and a session stops when you stop it or the captured app exits.</li>
+            <li><strong>Starts idle:</strong> capture begins only when you start a session, run a local input check or confirm a voice preview. Stopping a session or closing the selected app ends meeting capture.</li>
           </ul>
         </div>
       </div>

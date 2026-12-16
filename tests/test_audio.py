@@ -42,9 +42,15 @@ def _isolated(*args):
 
 
 @contextmanager
-def _playback_roles(defaults):
-    """Mutable per-role defaults and a ledger of simulated COM acquisitions."""
+def _playback_roles(defaults, *, cable_pids=None, outputs=None):
+    """Mutable endpoints, playback sessions and a ledger of COM acquisitions."""
     roles, stores, owned = [], [], []
+    outputs = {"output"} if outputs is None else outputs
+    cable_pids = set() if cable_pids is None else cable_pids
+
+    def endpoints(stack, flow):
+        for key in (["mic", *outputs] if flow else ["phones", "cable"]):
+            yield key, key, key
 
     def own(stack, method, *args):
         if method is audio._ole.CoCreateInstance:
@@ -60,6 +66,8 @@ def _playback_roles(defaults):
         elif method is audio._properties:
             ref = args[0]
             stores.append(ref)
+        elif method is audio._activate and args[1] == audio._MANAGER:
+            ref = f"manager:{args[0]}"
         else:
             raise AssertionError(f"unexpected COM call: {method}")
         owned.append(ref)
@@ -67,18 +75,24 @@ def _playback_roles(defaults):
         return ref
 
     def state(dev, out):
-        out._obj.value = 8 if dev == "inactive" else 1
+        missing = dev == "inactive" or (dev == "output" and dev not in outputs)
+        out._obj.value = 8 if missing else 1
 
     def prop(store, key, pid):
         if store == "unreadable":
             return None
-        cable = store == "other-cable"
-        return {(audio._DEVICE, 2): "CABLE Input" if cable else "Headphones",
+        cable = store in {"cable", "other-cable", "output"}
+        pin = "CABLE Output" if store == "output" else "CABLE Input"
+        return {(audio._DEVICE, 2): pin if cable else "Headphones",
+                (audio._DEVICE, 14): "CABLE Input" if store == "phones" else store,
                 (audio._INTERFACE, 2): "2- VB-Audio Virtual Cable" if cable else "Headset",
-                (audio._DEVICE, 24): "ROOT" if cable else "USB"}[key, pid]
+                (audio._DEVICE, 24): "ROOT" if cable else "USB",
+                (audio._ENDPOINT, 0): 4 if store == "mic" else 3}[key, pid]
 
     with patch.object(audio, "_own", own), patch.object(audio, "_endpoint_id", lambda dev: dev), \
-            patch.object(audio, "_get_state", state), patch.object(audio, "_prop", prop):
+            patch.object(audio, "_get_state", state), patch.object(audio, "_prop", prop), \
+            patch.object(audio, "_endpoints", endpoints), \
+            patch.object(audio, "_renderers", lambda manager: cable_pids if manager == "manager:cable" else set()):
         yield roles, stores, owned
 
 
@@ -94,6 +108,74 @@ class AudioTests(unittest.TestCase):
             for key, name in choices[group]:
                 self.assertTrue(key and name)
         self.assertFalse(any(key.startswith(f"{os.getpid()}:") for key, _ in choices["meetings"]))
+
+    def test_headphone_names_require_unique_hardware_headphone_or_headset(self):
+        devices = [("耳机 (ROG Delta Origin)", "USB", 3), ("Calls", "BTHHFENUM", 5),
+                   ("Headphones", "HDAUDIO", 1), ("Monitor", "HDAUDIO", 9),
+                   ("Virtual headphones", "ROOT", 3), ("Headset", None, 5),
+                   ("Duplicate", "USB", 3), ("Duplicate", "ROOT", 1),
+                   ("Twin", "USB", 3), ("Twin", "USB", 3)]
+
+        def endpoints(stack, flow):
+            self.assertEqual(flow, 0)
+            return [(str(i), None, row) for i, row in enumerate(devices)]
+
+        def prop(row, key, pid):
+            return row[{(audio._DEVICE, 14): 0, (audio._DEVICE, 24): 1, (audio._ENDPOINT, 0): 2}[key, pid]]
+
+        with patch.object(audio, "_endpoints", endpoints), patch.object(audio, "_prop", prop), \
+                patch.object(audio, "_own", side_effect=AssertionError):
+            self.assertEqual(audio.headphone_names(), {"耳机 (ROG Delta Origin)", "Calls"})
+            devices.clear()
+            self.assertEqual(audio.headphone_names(), set())
+
+    def test_playback_metadata_matches_exact_tokens_not_same_app_or_friendly_name(self):
+        own = os.getpid()
+        sessions = {"manager:phones": {21}, "manager:cable": {22, 23, own}}
+
+        def process(pid):
+            return Mock(pid=pid, **{"name.return_value": "chrome.exe", "create_time.return_value": 1.0})
+
+        with _playback_roles(["phones"] * 3) as (_, _, owned), \
+                patch.object(audio, "_renderers", side_effect=sessions.__getitem__), \
+                patch.object(audio, "_excluded", return_value={own, 23}), \
+                patch.object(audio.win32gui, "EnumWindows"), patch.object(audio.psutil, "Process", process):
+            snapshot = audio.devices()
+            self.assertEqual(owned, [])
+        self.assertEqual(snapshot["playing_meetings"], ["21:1000000", "22:1000000"])
+        self.assertEqual(snapshot["cable_meetings"], ["22:1000000"])
+        self.assertEqual([token for token, _ in snapshot["meetings"]], snapshot["playing_meetings"])
+        self.assertEqual(snapshot["mics"], [("mic", "mic")])
+        self.assertTrue(snapshot["cable_output"])
+
+    def test_session_poll_excludes_ambiguous_system_inactive_and_self_and_releases_refs(self):
+        entries = [(21, 1, 1, 0), (22, 0, 1, 0), (23, 1, 0, 0), (24, 1, 1, 1), (os.getpid(), 1, 1, 0)]
+        owned = []
+
+        def own(stack, method, *args):
+            if method is audio._sessions:
+                ref = entries
+            elif method is audio._session:
+                ref = entries[args[1]]
+            elif method is audio._query:
+                ref = args[0]
+            else:
+                raise AssertionError(method)
+            owned.append(ref)
+            stack.callback(owned.remove, ref)
+            return ref
+
+        def pid(session, out):
+            out._obj.value = session[0]
+            return session[3]
+
+        with patch.object(audio, "_own", own), patch.object(audio, "_session_pid", pid), \
+                patch.object(audio, "_count", lambda rows, out: setattr(out._obj, "value", len(rows))), \
+                patch.object(audio, "_session_state", lambda row, out: setattr(out._obj, "value", row[1])), \
+                patch.object(audio, "_system_sounds", lambda row: row[2]):
+            for _ in range(3):
+                self.assertEqual(audio._renderers("manager"), {21})
+                self.assertEqual(owned, [])
 
     def test_cable_is_not_a_friendly_name_match(self):
         allowed = audio._is_cable
@@ -181,8 +263,7 @@ class AudioTests(unittest.TestCase):
     def test_duplex_rejects_conflict_or_unverifiable_default_before_any_stream(self):
         cases = [(role, "cable", "VB-CABLE") for role in range(3)]
         cases += [(2, bad, "无法核实") for bad in (OSError("no default"), None, "inactive", "unreadable")]
-        with _isolated() as p, patch.object(audio, "_Stream") as stream, \
-                patch.object(audio, "_device", side_effect=lambda stack, key, capture: key):
+        with _isolated() as p, patch.object(audio, "_Stream") as stream:
             for role, bad, reason in cases:
                 defaults = ["phones"] * 3
                 defaults[role] = bad
@@ -197,6 +278,20 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(errors, [])
                     stream.assert_not_called()
 
+    def test_duplex_rejects_meeting_loop_or_missing_output_before_opening_streams(self):
+        with _isolated() as p, patch.object(audio, "_Stream") as stream:
+            key = audio._token(audio.psutil.Process(p.pid))
+            for pids, outputs, reason in [({p.pid}, {"output"}, "会议正在向 VB-CABLE"),
+                                          (set(), set(), "CABLE Output")]:
+                with self.subTest(reason=reason), _playback_roles(["phones"] * 3, cable_pids=pids,
+                                                                 outputs=outputs) as (_, _, owned):
+                    io = audio.AudioIO("mic", key, "cable", None, None, self.fail)
+                    with self.assertRaisesRegex(RuntimeError, reason + ".*请立即在会议中静音"):
+                        io.start()
+                    io.stop()
+                    self.assertEqual(owned, [])
+                    stream.assert_not_called()
+
     def test_default_changes_during_loopback_activation_before_start(self):
         defaults, client = ["phones"] * 3, Mock()
 
@@ -205,8 +300,7 @@ class AudioTests(unittest.TestCase):
                 defaults[1] = "cable"
             return client
 
-        with _isolated() as p, _playback_roles(defaults), patch.object(audio, "_Stream", activate), \
-                patch.object(audio, "_device", side_effect=lambda stack, key, capture: key):
+        with _isolated() as p, _playback_roles(defaults), patch.object(audio, "_Stream", activate):
             io = audio.AudioIO("mic", p.pid, "cable", None, None, self.fail)
             try:
                 with self.assertRaisesRegex(RuntimeError, "VB-CABLE.*请立即在会议中静音"):
@@ -220,10 +314,12 @@ class AudioTests(unittest.TestCase):
         io._running = True
         io._flush = audio.event.CreateEvent(None, False, False, None)
         try:
-            io.play(bytes(audio._MAX_PLAY))
-            io.play(b"\x01\x00")
+            self.assertIsNot(io.play(bytes(audio._MAX_PLAY)), False)
+            self.assertIs(io.play(b"\x01\x00"), False)
             self.assertEqual(io._take(audio._MAX_PLAY + 2), bytes(audio._MAX_PLAY - 2) + b"\x01\x00")
-            io.play(bytes(480))
+            self.assertIs(io.play(b"\x01\x00" + bytes(audio._MAX_PLAY)), False)
+            self.assertEqual(io._take(audio._MAX_PLAY + 2), bytes(audio._MAX_PLAY))
+            self.assertIsNot(io.play(bytes(480)), False)
             io.clear()
             self.assertEqual(io._take(480), b"")
             self.assertEqual(audio.event.WaitForSingleObject(io._flush, 0), 0)
@@ -263,8 +359,7 @@ class AudioTests(unittest.TestCase):
             errors.append(msg)
             failed.set()
 
-        with _isolated() as p, _playback_roles(["phones"] * 3), patch.object(audio, "_Stream", FakeStream), \
-                patch.object(audio, "_device", side_effect=lambda stack, key, capture: key):
+        with _isolated() as p, _playback_roles(["phones"] * 3), patch.object(audio, "_Stream", FakeStream):
             io = audio.AudioIO("mic", p.pid, "cable", mic.append, remote.append, error)
             try:
                 io.start()
@@ -300,31 +395,171 @@ class AudioTests(unittest.TestCase):
             failed.set()
 
         cases = [("cable", False, "VB-CABLE"), ("other-cable", True, "VB-CABLE"),
-                 (OSError("role lost"), False, "无法核实")]
+                 (OSError("role lost"), False, "无法核实"), ("loop", True, "会议正在向 VB-CABLE"),
+                 ("unplug", False, "CABLE Output")]
         with _isolated() as p, patch.object(audio, "_Stream", stream), \
-                patch.object(audio, "_device", side_effect=lambda stack, key, capture: key):
+                patch.object(audio.psutil, "process_iter", side_effect=AssertionError):
             for destination, muted, reason in cases:
                 defaults, clients, errors = ["phones"] * 3, [], []
+                cable_pids, outputs = {os.getpid(), 23}, {"output"}
                 flushed, failed = threading.Event(), threading.Event()
-                with self.subTest(destination=destination, muted=muted), _playback_roles(defaults):
+                with self.subTest(destination=destination, muted=muted), \
+                        _playback_roles(defaults, cable_pids=cable_pids, outputs=outputs) as (_, _, owned):
                     io = audio.AudioIO("mic", p.pid, "cable", None, None, error)
                     try:
                         io.start()
+                        self.assertEqual(owned.count("manager:cable"), 1)
                         io.play(b"queued")
                         if muted:
                             io.clear()  # Call.mute invalidates outgoing audio this way
                             self.assertTrue(flushed.wait(1))
-                        defaults[2] = destination  # no audio events to drive the check
+                        # No audio events to drive the check.
+                        if destination == "loop":
+                            cable_pids.add(p.pid)
+                        elif destination == "unplug":
+                            outputs.clear()
+                        else:
+                            defaults[2] = destination
                         self.assertTrue(failed.wait(2))
+                        self.assertEqual(owned, [])
                         self.assertEqual(len(errors), 1)
-                        self.assertRegex(errors[0], reason + ".*请立即在会议中静音.*实体耳机")
-                        io.play(b"late")
+                        self.assertRegex(errors[0], reason + ".*请立即在会议中静音")
+                        if destination != "unplug":
+                            self.assertIn("实体耳机", errors[0])
+                        self.assertIsNot(io.play(b"late"), False)
                         self.assertEqual(io._take(audio._MAX_PLAY), b"")
                         for client in clients:
                             client.close.assert_called_once()
                             client.render.assert_not_called()
                     finally:
                         io.stop()
+
+    def test_probe_validates_all_selections_before_any_stream(self):
+        with _isolated() as p, _playback_roles(["cable"] * 3), patch.object(audio, "_Stream") as stream:
+            key = audio._token(audio.psutil.Process(p.pid))
+            with self.assertRaises(ValueError):
+                audio.probe_inputs(None, None, None, None, lambda: False)
+            for mic, meeting in [(None, p.pid), (None, "invalid"), ("mic", f"{p.pid}:1"),
+                                 (None, f"{os.getpid()}:1"), ("output", key), ("default", None)]:
+                with self.subTest(mic=mic, meeting=meeting), self.assertRaises(RuntimeError):
+                    audio.probe_inputs(mic, meeting, self.fail, self.fail, lambda: False)
+            self.assertIsNone(audio.probe_inputs("mic", key, self.fail, self.fail, lambda: True))
+            stream.assert_not_called()
+
+    def test_probe_mic_remote_or_both_capture_only_complete_frames_and_unwind(self):
+        # Keep the real _Stream.capture packet assembly and buffer release.
+        class Input(audio._Stream):
+            def __init__(self, stack, label, *, process=None, endpoint=None):
+                self.label = label
+                self.port = "remote" if process else endpoint
+                self.buffer = bytearray()
+                self.signal = audio.event.CreateEvent(None, False, True, None)
+                stack.callback(self.signal.Close)
+                opened.append(self.port)
+
+            def start(self, stack):
+                stack.callback(closed.append, self.port)
+
+        samples = audio.ct.create_string_buffer(b"\x03\x00" * 600)
+
+        def read(port, data, frames, flags, *_):
+            if not packets[port]:
+                return 0x08890001
+            packets[port] -= 1
+            frames._obj.value = 600
+            if port == "mic":
+                flags._obj.value = audio._SILENT
+            else:
+                data._obj.value = audio.ct.addressof(samples)
+            return 0
+
+        def cancelled():
+            return len(local) + len(remote) >= len(expected) or time.monotonic() >= deadline
+
+        with _isolated() as p, _playback_roles(["cable"] * 3) as (roles, _, _), \
+                patch.object(audio, "_Stream", Input), patch.object(audio, "_read", read), \
+                patch.object(audio, "_read_done") as released, \
+                patch.object(audio, "_PlaybackGuard", side_effect=AssertionError):
+            key = audio._token(audio.psutil.Process(p.pid))
+            for mic, meeting, expected in [("mic", None, ["mic"]), (None, key, ["remote"]),
+                                           ("mic", key, ["remote", "mic"])]:
+                with self.subTest(expected=expected):
+                    opened, closed, local, remote = [], [], [], []
+                    packets = {port: 2 for port in expected}
+                    deadline = time.monotonic() + 1
+                    released.reset_mock()
+                    self.assertIsNone(audio.probe_inputs(mic, meeting, local.append, remote.append, cancelled))
+                    self.assertEqual(local, [bytes(2400)] if mic else [])
+                    self.assertEqual(remote, [b"\x03\x00" * 1200] if meeting else [])
+                    self.assertEqual(opened, expected)
+                    self.assertEqual(closed, expected[::-1])
+                    self.assertEqual(released.call_count, 2 * len(expected))
+            self.assertEqual(roles, [])
+
+    def test_probe_stalled_mic_can_cancel_or_report_unplug_without_emitting_packets(self):
+        for stop in (True, False):
+            cancel = threading.Event()
+            client = Mock(label="物理麦克风")
+            client.start.side_effect = lambda stack: stack.callback(client.close)
+            client.check.side_effect = OSError("invalidated")
+
+            def wait(handles, wait_all, timeout):
+                self.assertEqual(handles, [client.signal])
+                self.assertLessEqual(timeout, 50)
+                if stop:
+                    cancel.set()
+                return audio.event.WAIT_TIMEOUT
+
+            with self.subTest(stop=stop), _playback_roles(["cable"] * 3), \
+                    patch.object(audio, "_Stream", return_value=client), patch.object(audio, "time") as clock, \
+                    patch.object(audio.event, "WaitForMultipleObjects", wait):
+                clock.monotonic.side_effect = [0, 1]
+                if stop:
+                    audio.probe_inputs("mic", None, self.fail, self.fail, cancel.is_set)
+                    client.check.assert_not_called()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "物理麦克风不可用"):
+                        audio.probe_inputs("mic", None, self.fail, self.fail, cancel.is_set)
+                client.capture.assert_not_called()
+                client.close.assert_called_once()
+
+    def test_probe_cancel_during_pending_loopback_releases_activation(self):
+        cancel, released = threading.Event(), threading.Event()
+        before = set(audio._handlers)
+
+        def pending(stack, method, *args):
+            self.assertIs(method, audio._mm.ActivateAudioInterfaceAsync)
+            stack.callback(released.set)
+            return object()
+
+        def wait(handles, all_handles, timeout):
+            self.assertLessEqual(timeout, 50)
+            cancel.set()
+            return audio.event.WAIT_TIMEOUT
+
+        with _isolated() as p, patch.object(audio, "_own", pending), \
+                patch.object(audio.event, "WaitForMultipleObjects", wait):
+            key = audio._token(audio.psutil.Process(p.pid))
+            self.assertIsNone(audio.probe_inputs(None, key, self.fail, self.fail, cancel.is_set))
+            self.assertTrue(released.is_set())
+            self.assertEqual(set(audio._handlers), before)
+
+    def test_probe_silent_process_exit_does_not_switch_target(self):
+        chunks = []
+        with _isolated() as p, patch.object(audio, "_device", side_effect=AssertionError), \
+                patch.object(audio, "_PlaybackGuard", side_effect=AssertionError):
+            key = audio._token(audio.psutil.Process(p.pid))
+
+            def receive(chunk):
+                if not chunks:
+                    p.stdin.close()
+                chunks.append(chunk)
+
+            deadline = time.monotonic() + 3
+            with self.assertRaisesRegex(RuntimeError, "会议进程已退出"):
+                audio.probe_inputs(None, key, self.fail, receive, lambda: time.monotonic() >= deadline)
+        self.assertTrue(chunks)
+        self.assertTrue(all(len(chunk) == 2400 for chunk in chunks))
 
     def test_silent_target_caption_only_and_exit(self):
         with _isolated() as p:

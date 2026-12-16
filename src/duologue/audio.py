@@ -1,7 +1,7 @@
 """Windows 11 audio for Meeting Bridge. No default endpoint or system loopback.
 
-All three shared-mode WASAPI streams use mono PCM16 at 24 kHz. Only start()
-opens streams. Keep callbacks short: they run on the audio worker, not Qt.
+All shared-mode WASAPI streams use mono PCM16 at 24 kHz. Only start() and
+probe_inputs() open streams. Keep callbacks short: they run on the audio worker.
 """
 
 import ctypes as ct
@@ -169,20 +169,47 @@ def _is_cable(desc, interface, bus, *, capture=False):
 _HARDWARE = {"USB", "HDAUDIO", "INTELAUDIO", "BTHENUM", "BTHHFENUM", "BTHLEDEVICE"}
 
 
+def headphone_names() -> set[str]:
+    """Unique render names for exact WASAPI matching, never a default fallback."""
+    names = {}
+    with _com(), ExitStack() as stack:
+        for ident, _, store in _endpoints(stack, 0):
+            name = _prop(store, _DEVICE, 14)
+            if not name or not name.strip():
+                continue
+            # The friendly name is editable. Require a hardware bus and a
+            # Headphones/Headset pin, and reject collisions even with non-phones.
+            key = name.casefold()
+            bus = (_prop(store, _DEVICE, 24) or "").upper()
+            if key in names or not ident or bus not in _HARDWARE or _prop(store, _ENDPOINT, 0) not in (3, 5):
+                names[key] = None
+            else:
+                names[key] = name
+    return {name for name in names.values() if name}
+
+
+def _active(dev):
+    state = _U32()
+    _get_state(dev, ct.byref(state))
+    return state.value == 1  # DEVICE_STATE_ACTIVE
+
+
 class _PlaybackGuard:
     def __init__(self, stack, cables):
         self._owner, self._cables = stack, cables
         self._enum = None
         self._safe = set()
+        self._meeting = self._manager = None
+
+    def watch_meeting(self, pid, cable, outputs):
+        self._meeting = pid, cable, outputs
 
     def _classify(self, stack, ident, dev):
         if not ident or not ident.strip():
             return None
         if ident in self._cables:
             return True
-        state = _U32()
-        _get_state(dev, ct.byref(state))
-        if state.value != 1:  # DEVICE_STATE_ACTIVE
+        if not _active(dev):
             return None
         if ident in self._safe:
             return False
@@ -223,14 +250,27 @@ class _PlaybackGuard:
             reason = "默认播放为 VB-CABLE。" if conflict else "无法核实默认播放设备。"
             raise RuntimeError(reason + "请立即在会议中静音，将 Windows 默认播放和通信设备改回实体耳机。"
                                "系统声音仍可能直接进入会议。")
+        if self._meeting is None:
+            return
+        pid, cable, outputs = self._meeting
+        try:
+            if not any(_active(dev) for dev in outputs):
+                raise RuntimeError("VB-CABLE 的 CABLE Output 已断开或未启用。请立即在会议中静音，检查虚拟线。")
+            # Retain only the manager for the selected cable. Each poll gets a
+            # fresh session snapshot; the target's process handle is still held.
+            if self._manager is None:
+                self._manager = _own(self._owner, _activate, cable, _MANAGER, 1, None)
+            if pid in _renderers(self._manager):
+                raise RuntimeError("会议正在向 VB-CABLE 播放。请立即在会议中静音，将会议扬声器改为实体耳机。")
+        except OSError as exc:
+            raise RuntimeError("无法核实 VB-CABLE 播放回路或 CABLE Output。请立即在会议中静音，检查虚拟线。") from exc
 
 
-def _renderers(dev):
-    # Only query session metadata. This is not an audio client or a stream.
-    # Some WebView/browser trees have a separate, deeply nested renderer that
-    # Windows does not include when capturing the window's PID.
+def _renderers(manager):
+    # Metadata only: accept active, non-system, single-PID sessions. A browser
+    # window and its audio process can have the same name but distinct routes.
+    active = set()
     with ExitStack() as stack:
-        manager = _own(stack, _activate, dev, _MANAGER, 1, None)
         sessions = _own(stack, _sessions, manager)
         count, state, pid = _U32(), _U32(), _U32()
         _count(sessions, ct.byref(count))
@@ -241,17 +281,13 @@ def _renderers(dev):
                 continue
             session = _own(stack, _query, control, _SESSION)
             if _system_sounds(session) == 1 and _session_pid(session, ct.byref(pid)) == 0:
-                if pid.value:
-                    yield pid.value
+                if pid.value and pid.value != os.getpid():
+                    active.add(pid.value)
+    return active
 
 
-def _routes(stack, capture, active=None, cable_outputs=None):
+def _routes(stack, capture, active=None, cable_outputs=None, cable_active=None):
     for ident, dev, store in _endpoints(stack, int(capture)):
-        if not capture and active is not None:
-            try:
-                active.update(_renderers(dev))
-            except OSError:
-                pass  # endpoint/session closed; ordinary windows remain selectable
         bus = (_prop(store, _DEVICE, 24) or "").upper()
         name = _prop(store, _DEVICE, 14)
         if not ident or not name:
@@ -259,21 +295,40 @@ def _routes(stack, capture, active=None, cable_outputs=None):
         if capture:
             if bus not in _HARDWARE:
                 if cable_outputs is not None and _is_cable(_prop(store, _DEVICE, 2), _prop(store, _INTERFACE, 2), bus, capture=True):
-                    cable_outputs.add(ident)
+                    cable_outputs.append(dev)
                 continue
             if _prop(store, _ENDPOINT, 0) not in (4, 5):
                 continue  # physical microphones and headsets only
-        elif not _is_cable(_prop(store, _DEVICE, 2), _prop(store, _INTERFACE, 2), bus):
-            continue
+        else:
+            cable = _is_cable(_prop(store, _DEVICE, 2), _prop(store, _INTERFACE, 2), bus)
+            if active is not None:
+                try:
+                    manager = _own(stack, _activate, dev, _MANAGER, 1, None)
+                    pids = _renderers(manager)
+                    active.update(pids)
+                    if cable and cable_active is not None:
+                        cable_active.update(pids)
+                except OSError:
+                    pass  # endpoint/session closed; ordinary windows remain selectable
+            if not cable:
+                continue
         yield ident, name, dev
 
 
-def _device(stack, selected, capture):
-    for ident, _, dev in _routes(stack, capture):
+def _device(stack, selected, capture, *, cable_outputs=None):
+    # For duplex, finish the capture enumeration even when the mic comes first:
+    # keep the verified CABLE Output IMMDevice(s) to poll without rescanning.
+    found = None
+    for ident, _, dev in _routes(stack, capture, cable_outputs=cable_outputs):
         if selected == ident:
-            return dev
-    label = "物理麦克风" if capture else "VB-CABLE 的 CABLE Input"
-    raise RuntimeError(f"未找到所选{label}，请检查连接后刷新设备")
+            found = dev
+            if cable_outputs is None:
+                break
+    if found is not None:
+        return found
+    if capture:
+        raise RuntimeError("未找到所选物理麦克风，请检查连接后刷新设备")
+    raise RuntimeError("未找到所选 VB-CABLE 的 CABLE Input。请立即在会议中静音，检查虚拟线后刷新设备。")
 
 
 def _excluded():
@@ -328,13 +383,21 @@ def _meetings(active):
 
 
 def devices() -> dict:
-    """Enumerate metadata only; meeting IDs include birth time to prevent PID reuse."""
-    active, outputs = set(), set()
+    """Enumerate metadata only; playback sessions reveal no meeting mic selection."""
+    active, cable_active, outputs = set(), set(), []
     with _com(), ExitStack() as stack:
         mics = [(i, n) for i, n, _ in _routes(stack, True, cable_outputs=outputs)]
-        cables = [(i, n) for i, n, _ in _routes(stack, False, active)]
+        cables = [(i, n) for i, n, _ in _routes(stack, False, active, cable_active=cable_active)]
         conflict = _PlaybackGuard(stack, {i for i, _ in cables}).cable_default() if cables else False
-    return {"mics": mics, "meetings": _meetings(active), "cables": cables,
+    meetings = _meetings(active)
+
+    def tokens(pids):
+        # Use the exact, birth-stamped choices, excluding filtered/self PIDs.
+        observed = {str(pid) for pid in pids}
+        return [key for key, _ in meetings if key.partition(":")[0] in observed]
+
+    return {"mics": mics, "meetings": meetings, "cables": cables,
+            "playing_meetings": tokens(active), "cable_meetings": tokens(cable_active),
             "cable_output": bool(outputs), "cable_default": conflict is True,
             "cable_default_unknown": conflict is None}
 
@@ -401,6 +464,27 @@ def _completed(this, operation):
 _VTABLE = (_PTR * 4)(*(ct.cast(fn, _PTR) for fn in (_qi, _addref, _drop, _completed)))
 
 
+class _ProbeCancelled(Exception):
+    pass
+
+
+def _wait_activation(cancel, target, done):
+    if not callable(cancel):  # live calls signal a native event
+        return event.WaitForMultipleObjects([cancel, target, done], False, 5000)
+    # A synchronous probe has only a cancellation predicate. Do not strand
+    # its worker for the full activation timeout, or start a watcher thread.
+    deadline = time.monotonic() + 5
+    while not cancel():
+        index = event.WaitForMultipleObjects([target, done], False, 50)
+        if cancel():
+            break
+        if index != event.WAIT_TIMEOUT:
+            return index + 1  # same target/done indices as the native wait
+        if time.monotonic() >= deadline:
+            return event.WAIT_TIMEOUT
+    raise _ProbeCancelled
+
+
 def _loopback(stack, pid, target, cancel):
     # AUDIOCLIENT_ACTIVATION_PARAMS: PROCESS_LOOPBACK, PID, INCLUDE_TARGET_PROCESS_TREE.
     params = (_U32 * 3)(1, pid, 0)
@@ -413,7 +497,7 @@ def _loopback(stack, pid, target, cancel):
         with ExitStack() as pending:
             op = _own(pending, _mm.ActivateAudioInterfaceAsync, r"VAD\Process_Loopback",
                       _CLIENT, ct.byref(blob), ct.byref(handler))
-            result = event.WaitForMultipleObjects([cancel, target, handler.done], False, 5000)
+            result = _wait_activation(cancel, target, handler.done)
             if result == 0:
                 raise RuntimeError("已取消启动")
             if result == 1:
@@ -468,11 +552,9 @@ class _Stream:
             pass  # invalidated clients still need Release; preserve original error
 
     def check(self):
-        state = _U32()
-        _get_state(self.endpoint, ct.byref(state))
-        if state.value != 1:
+        if not _active(self.endpoint):
             raise RuntimeError(f"{self.label}已断开，请重新连接并刷新设备")
-        _padding(self.client, ct.byref(state))  # also detects a lost audio session
+        _padding(self.client, ct.byref(_U32()))  # also detects a lost audio session
 
     def capture(self, callback):
         data, frames, flags = _PTR(), _U32(), _U32()
@@ -515,6 +597,83 @@ class _Stream:
         _start(self.client)
 
 
+def probe_inputs(mic, meeting, on_mic, on_remote, cancelled):
+    """Capture only the requested inputs synchronously on the caller's worker."""
+    if mic is None and meeting is None:
+        raise ValueError("请至少选择物理麦克风或会议应用")
+    if cancelled():
+        return
+
+    def forward(callback):
+        def deliver(chunk):
+            if cancelled():  # one drain can contain several complete chunks
+                raise _ProbeCancelled
+            callback(chunk)
+        return deliver
+
+    label = "会议进程回采"
+    try:
+        with _com(), ExitStack() as stack:
+            # Validate all choices before opening any stream. Unlike the legacy
+            # AudioIO PID path, a probe only accepts a birth-stamped selection.
+            target = microphone = None
+            handles, inputs = [], []
+            if meeting is not None:
+                if not isinstance(meeting, str) or ":" not in meeting:
+                    raise RuntimeError("请刷新后重新选择会议进程")
+                try:
+                    pid, target = _target(stack, meeting)
+                except ValueError as exc:
+                    raise RuntimeError(str(exc)) from exc
+                handles.append(target)
+            if mic is not None:
+                label = "物理麦克风"
+                mic_dev = _device(stack, mic, True)
+            if cancelled():
+                return
+            if target is not None:
+                label = "会议进程回采"
+                remote = _Stream(stack, label, process=(pid, target, cancelled))
+                inputs.append((remote, forward(on_remote)))
+            if mic is not None:
+                if cancelled():
+                    return
+                label = "物理麦克风"
+                microphone = _Stream(stack, label, endpoint=mic_dev)
+                inputs.append((microphone, forward(on_mic)))
+            for stream, _ in inputs:
+                if cancelled():
+                    return
+                if target is not None and event.WaitForSingleObject(target, 0) == 0:
+                    raise RuntimeError("会议进程已退出，请重新选择会议")
+                label = stream.label
+                stream.start(stack)
+                handles.append(stream.signal)
+
+            check_at = time.monotonic() + 0.5
+            while not cancelled():
+                index = event.WaitForMultipleObjects(handles, False, 50)
+                if cancelled():
+                    return
+                if target is not None:
+                    if index == 0:
+                        raise RuntimeError("会议进程已退出，请重新选择会议")
+                    # As in live capture, drain loopback on a missed signal.
+                    index = 0 if index == event.WAIT_TIMEOUT else index - 1
+                if microphone is not None and time.monotonic() >= check_at:
+                    label = microphone.label
+                    microphone.check()
+                    check_at = time.monotonic() + 0.5
+                if index != event.WAIT_TIMEOUT:
+                    stream, callback = inputs[index]
+                    label = stream.label
+                    stream.capture(callback)
+    except _ProbeCancelled:
+        return
+    except OSError as exc:
+        raise RuntimeError(f"{label}不可用，请检查设备或权限：{exc}") from exc
+
+
 class AudioIO:
     """One explicit start per instance. Use None/None for captions only."""
 
@@ -543,15 +702,17 @@ class AudioIO:
             raise RuntimeError(self._failure)
 
     def play(self, pcm: bytes):
-        """Enqueue translated PCM only; drop stale speech rather than accumulate lag."""
+        """Return False only if the four-second bound discarded translated PCM."""
         with self._lock:
             if not self._running or self._cable is None:
                 return
             if len(pcm) % 2:
                 raise ValueError("译音需要完整的 16 位 PCM 采样")
+            truncated = len(self._pcm) + len(pcm) > _MAX_PLAY
             self._pcm.extend(pcm[-_MAX_PLAY:])
-            if len(self._pcm) > _MAX_PLAY:
+            if truncated:
                 del self._pcm[:-_MAX_PLAY]
+                return False
 
     def _take(self, nbytes):
         with self._lock:
@@ -611,7 +772,9 @@ class AudioIO:
                 label = "VB-CABLE 的 CABLE Input"
                 cable_dev = _device(stack, self._cable, False)
                 label = "物理麦克风"
-                mic_dev = _device(stack, self._mic, True)
+                outputs = []
+                mic_dev = _device(stack, self._mic, True, cable_outputs=outputs)
+                playback.watch_meeting(pid, cable_dev, outputs)
                 playback.check()
             label = "会议进程回采"
             remote = _Stream(stack, label, process=(pid, target, self._cancel))

@@ -186,7 +186,7 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
 
 @interface MBHardware : MBSource
 - (NSString *)openMic:(NSString *)mic output:(NSString *)output cancelled:(MBCancelled)cancelled;
-- (void)play:(const void *)pcm length:(int)length;
+- (BOOL)play:(const void *)pcm length:(int)length;
 - (void)clear;
 @end
 
@@ -197,13 +197,15 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
     dispatch_source_t _watch;
     AudioQueueRef _input, _output;
     AudioQueueBufferRef _buffers[Buffers];
-    NSMutableData *_play;  // nil closes the callback gate; protected with _flushing by @synchronized(self)
-    BOOL _flushing;
+    // The callback gate is independent of playback: probes never allocate an output FIFO.
+    NSMutableData *_play;
+    BOOL _closed, _flushing;  // protected with _play by @synchronized(self)
 }
 
 - (NSString *)routeError {
     if (!_micUID) return matches(_out, _outUID, Phones) ? nil : @"无法确认所选实体耳机，请检查连接并刷新设备。";
     if (!matches(_mic, _micUID, Mic)) return @"所选实体麦克风不可用，请检查连接并刷新设备。";
+    if (!_outUID) return nil;  // input-only probe: no cable or default output to check
     if (!matches(_out, _outUID, Cable)) return @"未找到所选 BlackHole 2ch 双声道虚拟线，请刷新设备。";
     if (!safeDefaults(_out)) return @"请将系统默认输出和提示音输出都设为实体设备，不要选择虚拟线或多输出设备。";
     return nil;
@@ -211,7 +213,7 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
 
 // Only _control stops/disposes queues. Never wait for a callback under the FIFO lock.
 - (void)closeQueues {
-    @synchronized (self) { _play = nil; }
+    @synchronized (self) { _closed = YES; }
     if (_watch) { dispatch_source_cancel(_watch); _watch = nil; }
     dispatch_sync(_callbacks, ^{});
     if (_output) { AudioQueueStop(_output, true); AudioQueueDispose(_output, true); _output = NULL; }
@@ -219,33 +221,35 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
 }
 
 - (void)stop {
-    @synchronized (self) { _play = nil; }
+    @synchronized (self) { _closed = YES; }
     if (_control) dispatch_sync(_control, ^{ [self closeQueues]; });
 }
 
 - (void)abortWith:(NSString *)message {
     @synchronized (self) {
-        if (!_play) return;
-        _play = nil;
+        if (_closed) return;
+        _closed = YES;
         [self fail:message];
     }
     dispatch_async(_control, ^{ [self closeQueues]; });
 }
 
-- (void)play:(const void *)pcm length:(int)length {
-    if (!length) return;
-    if (!pcm || length < 0 || length % 2) { [self abortWith:@"译音不是完整的 16 位 PCM 采样。"]; return; }
+- (BOOL)play:(const void *)pcm length:(int)length {
+    if (!length) return NO;
+    if (!pcm || length < 0 || length % 2) { [self abortWith:@"译音不是完整的 16 位 PCM 采样。"]; return NO; }
     NSUInteger count = MIN(length, MaxPlay);
     @synchronized (self) {
-        if (!_play) return;
+        if (_closed || !_play) return NO;
+        BOOL truncated = _play.length + (NSUInteger)length > MaxPlay;
         if (_play.length + count > MaxPlay)
             [_play replaceBytesInRange:NSMakeRange(0, _play.length + count - MaxPlay) withBytes:NULL length:0];
         [_play appendBytes:(const uint8_t *)pcm + (length - count) length:count];
+        return truncated;
     }
 }
 
 - (void)process:(AudioQueueRef)queue buffer:(AudioQueueBufferRef)buffer input:(BOOL)input {
-    @synchronized (self) { if (!_play || (!input && _flushing)) return; }
+    @synchronized (self) { if (_closed || (!input && _flushing)) return; }
     if (!boundTo(queue, input ? _micUID : _outUID)) {
         [self abortWith:@"音频设备已切换，已停止。请重新选择设备。"];
         return;
@@ -255,7 +259,7 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
         return;
     }
     @synchronized (self) {
-        if (!_play || (!input && _flushing)) return;
+        if (_closed || (!input && _flushing)) return;
         if (input) {
             [self submit:buffer->mAudioData length:buffer->mAudioDataByteSize];
         } else {
@@ -279,7 +283,7 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
         if (AudioQueueEnqueueBuffer(_output, _buffers[i], 0, NULL)) return NO;
     }
     @synchronized (self) {
-        if (!_play) return NO;
+        if (_closed) return NO;
         _flushing = NO;
     }
     return !AudioQueueStart(_output, NULL) && boundTo(_output, _outUID);
@@ -288,7 +292,7 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
 - (void)clear {
     @synchronized (self) {
         [_play setLength:0];
-        if (!_play || _flushing) return;
+        if (_closed || !_play || _flushing) return;
         _flushing = YES;
     }
     dispatch_async(_control, ^{
@@ -305,40 +309,42 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
 - (NSString *)begin {
     NSString *problem = [self routeError]; // hardware may have changed during the permission prompt
     if (problem) return problem;
-    _play = [NSMutableData dataWithCapacity:MaxPlay];
     __weak MBHardware *weak = self;
-    if (AudioQueueNewOutputWithDispatchQueue(&_output, &pcm24, 0, _callbacks,
-            ^(AudioQueueRef q, AudioQueueBufferRef b) {
-                @autoreleasepool { [weak process:q buffer:b input:NO]; }
-            }) || !bindQueue(_output, _outUID)) return @"无法锁定所选播放设备。";
+    if (_outUID) {
+        _play = [NSMutableData dataWithCapacity:MaxPlay];
+        if (AudioQueueNewOutputWithDispatchQueue(&_output, &pcm24, 0, _callbacks,
+                ^(AudioQueueRef q, AudioQueueBufferRef b) {
+                    @autoreleasepool { [weak process:q buffer:b input:NO]; }
+                }) || !bindQueue(_output, _outUID)) return @"无法锁定所选播放设备。";
+    }
     if (_micUID && (AudioQueueNewInputWithDispatchQueue(&_input, &pcm24, 0, _callbacks,
             ^(AudioQueueRef q, AudioQueueBufferRef b, __unused const AudioTimeStamp *time, __unused UInt32 packets,
               __unused const AudioStreamPacketDescription *descriptions) {
                 @autoreleasepool { [weak process:q buffer:b input:YES]; }
             }) || !bindQueue(_input, _micUID))) return @"无法锁定所选实体麦克风。";
     for (int i = 0; i < Buffers; ++i) {
-        if (AudioQueueAllocateBuffer(_output, OutBytes, &_buffers[i])) return @"无法分配播放缓冲区。";
+        if (_output && AudioQueueAllocateBuffer(_output, OutBytes, &_buffers[i])) return @"无法分配播放缓冲区。";
         if (_input) {
             AudioQueueBufferRef buffer = NULL;
             if (AudioQueueAllocateBuffer(_input, InBytes, &buffer) || AudioQueueEnqueueBuffer(_input, buffer, 0, NULL))
                 return @"无法准备麦克风缓冲区。";
         }
     }
-    if (![self startOutput]) return @"无法启动指定的播放设备，请检查输出设置。";
+    if (_output && ![self startOutput]) return @"无法启动指定的播放设备，请检查输出设置。";
     problem = [self routeError];
     if (problem) return problem;
     if (_input && (!boundTo(_input, _micUID) || AudioQueueStart(_input, NULL) || !boundTo(_input, _micUID)))
         return @"无法启动所选实体麦克风，请检查连接和权限。";
-    @synchronized (self) { if (!_play) return @"启动过程中音频路由已失效，请刷新设备。"; }
+    @synchronized (self) { if (_closed) return @"启动过程中音频路由已失效，请刷新设备。"; }
     _watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _control);
     dispatch_source_set_timer(_watch, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
                               100 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(_watch, ^{
         @autoreleasepool {
             MBHardware *source = weak;
-            if (!source || !source->_output) return;
+            if (!source || (!source->_output && !source->_input)) return;
             NSString *error = [source routeError];
-            if (error || !running(source->_output) || (source->_input && !running(source->_input)))
+            if (error || (source->_output && !running(source->_output)) || (source->_input && !running(source->_input)))
                 [source abortWith:error ?: @"音频设备已停止，请检查连接后重新开始。"];
         }
     });
@@ -369,7 +375,7 @@ void *MBStartHardware(const char *micUID, const char *outputUID, MBCancelled can
     @autoreleasepool {
         NSString *mic = micUID ? [NSString stringWithUTF8String:micUID] : nil;
         NSString *output = outputUID ? [NSString stringWithUTF8String:outputUID] : nil;
-        if (!output.length || (micUID && !mic.length)) {
+        if ((!micUID && !outputUID) || (micUID && !mic.length) || (outputUID && !output.length)) {
             MBSetError(error, capacity, @"请明确选择有效的音频设备。");
             return NULL;
         }
@@ -380,8 +386,8 @@ void *MBStartHardware(const char *micUID, const char *outputUID, MBCancelled can
     }
 }
 
-void MBPlay(void *handle, const void *pcm, int length) {
-    @autoreleasepool { [(__bridge MBHardware *)handle play:pcm length:length]; }
+int MBPlay(void *handle, const void *pcm, int length) {
+    @autoreleasepool { return [(__bridge MBHardware *)handle play:pcm length:length]; }
 }
 
 void MBClear(void *handle) {
