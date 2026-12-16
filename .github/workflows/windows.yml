@@ -1,0 +1,35 @@
+name: Build Windows app
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.23'
+          checksum: '71ef9de85db820749b3b12b7585624ee279e9c5afcbc6f8236bc3d628c4305b0'
+          enable-cache: false
+      - name: Build and verify x64 application
+        shell: pwsh
+        run: ./build.ps1 -AllowMissingCredential
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          $dist = Get-ChildItem dist -Directory | Sort-Object Name | Select-Object -Last 1
+          Compress-Archive -Path (Join-Path $dist.FullName 'Duologue') -DestinationPath (Join-Path $dist.FullName 'Duologue-Windows-x64.zip')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Duologue-Windows-x64
+          path: dist/*/Duologue-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

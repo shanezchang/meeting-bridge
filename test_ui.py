@@ -1,4 +1,4 @@
-"""离屏测试：只向控制窗注入模拟设备、状态与字幕。"""
+"""Offscreen tests: inject mock devices, state and captions into the control window only."""
 
 import threading
 import time
@@ -37,6 +37,9 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(self.w.close)
         self.starts = []
         self.w.start_requested.connect(self.starts.append)
+
+    def test_brand_window_title(self):
+        self.assertEqual(self.w.windowTitle(), "Duologue")
 
     def test_no_hardware(self):
         w = self.w

@@ -15,11 +15,11 @@ if sys.platform == 'darwin':
 else:
     import pywintypes
     import win32crypt
-    PATH = Path(os.environ['LOCALAPPDATA']) / 'MeetingBridge' / 'glossary.dat'
+    PATH = Path(os.environ['LOCALAPPDATA']) / 'Duologue' / 'glossary.dat'
 
     def protect(data):
         try:
-            return win32crypt.CryptProtectData(data, 'Yisheng', None, None, None, 1)
+            return win32crypt.CryptProtectData(data, 'Duologue', None, None, None, 1)
         except pywintypes.error as exc:
             raise OSError from exc
 

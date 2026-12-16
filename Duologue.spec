@@ -7,9 +7,10 @@ root = Path(SPECPATH)
 mac = sys.platform == 'darwin'
 if mac:
     datas = []
-    binaries = [(str(root / 'build' / 'macos' / 'libYisheng.dylib'), '.')]
+    binaries = [(str(root / 'build' / 'macos' / 'libDuologue.dylib'), '.')]
 else:
     datas, binaries = collect_delvewheel_libs_directory('opencc')
+datas.append((str(root / 'assets' / 'icon.png'), 'assets'))
 for name in ('result.json', 'zh-to-en.wav', 'en-source.wav'):
     datas.append((str(root / 'samples' / name), 'samples'))
 
@@ -41,12 +42,17 @@ a.datas = list(filter(required, a.datas))
 a.binaries = list(filter(required, a.binaries))
 
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='Yisheng', console=False,
-          target_arch='arm64' if mac else None, icon='NONE', upx=False, disable_windowed_traceback=True)
-app = COLLECT(exe, a.binaries, a.datas, name='Yisheng', upx=False)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='Duologue', console=False,
+          target_arch='arm64' if mac else None,
+          icon='NONE' if mac else str(root / 'assets' / 'icon.ico'), upx=False, disable_windowed_traceback=True)
+app = COLLECT(exe, a.binaries, a.datas, name='Duologue', upx=False)
 if mac:
-    BUNDLE(app, name='译声.app', bundle_identifier='dev.walle.yisheng', version='1.0.0', info_plist={
-        'CFBundleDisplayName': '译声', 'CFBundleName': '译声', 'CFBundleVersion': '1',
+    BUNDLE(app, name='Duologue.app', icon=str(root / 'assets' / 'icon.icns'),
+           bundle_identifier='dev.walle.yisheng', version='1.0.0', info_plist={
+        'CFBundleDisplayName': 'Duologue', 'CFBundleName': 'Duologue',
+        'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0.0',
+        'NSHumanReadableCopyright': '© 2026 Shane Chang',
+        'LSApplicationCategoryType': 'public.app-category.productivity',
         'CFBundleDevelopmentRegion': 'zh_CN', 'LSMinimumSystemVersion': '14.0',
         'LSMultipleInstancesProhibited': True, 'NSHighResolutionCapable': True,
         'NSMicrophoneUsageDescription': '双向同传时，将你选择的麦克风语音发送给 Gemini 翻译成英文。',

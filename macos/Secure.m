@@ -204,7 +204,7 @@ void *MBUnprotect(const void *bytes, int length, int *outLength) {
 int MBTestCrypto(void) {
     @autoreleasepool {
         // Exercise the same envelope code in memory, without opening the Keychain.
-        static const uint8_t sample[] = "Yisheng\0glossary round trip across multiple blocks";
+        static const uint8_t sample[] = "Duologue\0glossary round trip across multiple blocks";
         NSMutableData *keys = randomKeys();
         if (!keys) return 0;
         int length = 0, count = 0;

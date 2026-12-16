@@ -1,4 +1,4 @@
-"""译声 — local desktop meeting interpreter. Starts idle, no meeting bot or server."""
+"""Duologue — local desktop meeting interpreter. Starts idle, no meeting bot or server."""
 import asyncio
 import json
 import sys
@@ -6,14 +6,14 @@ import threading
 import wave
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QObject, QThread, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox, QStyle
+from PySide6.QtCore import QLockFile, QObject, QThread, QTimer, QUrl, Qt, Signal, Slot
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
+from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
 from glossary import Glossary, PATH as GLOSSARY_PATH, simplify
 from glossary_dialog import GlossaryDialog
 from live import Call, CallError, credential_available, tls_context
-from ui import Window
+from ui import WINDOW_TITLE, Window
 
 MACOS = sys.platform == 'darwin'
 if MACOS:
@@ -27,6 +27,43 @@ else:
     from audio import devices
 
 SAMPLES = Path(__file__).resolve().parent / 'samples'
+
+
+def _resource(*parts):
+    base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+    return base.joinpath(*parts)
+
+
+def show_about(window):
+    box = QMessageBox(window)
+    box.setWindowTitle('关于 Duologue')
+    box.setTextFormat(Qt.RichText)
+    box.setText('<h3 style="margin:0 0 6px">Duologue</h3>'
+                '<p style="margin:0">本地会议同传 · 普通话与英语</p>'
+                f'<p style="margin:4px 0 0">版本 {QApplication.applicationVersion()}</p>'
+                '<p style="margin:10px 0 0;color:#53686D">© 2026 Shane Chang</p>')
+    box.setIconPixmap(QIcon(str(_resource('assets', 'icon.png'))).pixmap(112, 112))
+    box.setStandardButtons(QMessageBox.StandardButton.Ok)
+    box.exec()
+
+
+def _build_menu(window, control):
+    menu = window.menuBar()
+    app_menu = menu.addMenu('Duologue')
+    about = app_menu.addAction('关于 Duologue')
+    about.setMenuRole(QAction.MenuRole.AboutRole)
+    about.triggered.connect(lambda: show_about(window))
+    key = app_menu.addAction('设置密钥…')
+    key.setShortcut(QKeySequence('Ctrl+,'))
+    key.setMenuRole(QAction.MenuRole.PreferencesRole)
+    key.triggered.connect(lambda: control.set_key())
+    glossary = app_menu.addAction('术语库…')
+    glossary.triggered.connect(lambda: control.edit_glossary())
+    app_menu.addSeparator()
+    quit_action = app_menu.addAction('退出 Duologue')
+    quit_action.setShortcut(QKeySequence.Quit)
+    quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+    quit_action.triggered.connect(QApplication.instance().quit)
 
 
 def _preview_player(cancel):
@@ -244,7 +281,7 @@ class Controller(QObject):
             try:
                 mac_native.set_key(dialog.textValue().strip())
             except (OSError, ValueError):
-                QMessageBox.warning(self.window, '未能保存', '请检查密钥格式，并允许译声使用登录钥匙串。')
+                QMessageBox.warning(self.window, '未能保存', '请检查密钥格式，并允许 Duologue 使用登录钥匙串。')
                 return
             if self.scan:
                 self.scan.stale = True
@@ -286,7 +323,7 @@ def check_package():
     window = Window()
     window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
-    with TemporaryDirectory(prefix='yisheng-check-') as folder:
+    with TemporaryDirectory(prefix='duologue-check-') as folder:
         path = Path(folder) / 'test.dat'
         editor = GlossaryDialog(window, Glossary(), path)
         editor.paste_rows('Northlight\n星澜科技\tBlueport Labs')
@@ -321,6 +358,8 @@ def check_package():
         with wave.open(str(SAMPLES / name), 'rb') as file:
             if file.getframerate() != 24000 or not file.readframes(1):
                 return 4
+    if QIcon(str(_resource('assets', 'icon.png'))).isNull():
+        return 7
     return 0
 
 
@@ -334,9 +373,11 @@ def main():
         if not lock.tryLock(0):
             return 0
     else:
-        lock = win32event.CreateMutex(None, False, 'Local\\WalleMeetingBridge')
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('dev.walle.yisheng')
+        lock = win32event.CreateMutex(None, False, 'Local\\Duologue')
         if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
-            hwnd = win32gui.FindWindow(None, '译声')
+            hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
             if hwnd:
                 win32gui.ShowWindow(hwnd, 9)
                 try:
@@ -345,10 +386,14 @@ def main():
                     win32gui.FlashWindow(hwnd, True)
             return 0
     app = QApplication(sys.argv)
-    app.setApplicationName('译声')
-    app.setWindowIcon(app.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume))
+    app.setApplicationName('Duologue')
+    app.setApplicationDisplayName('Duologue')
+    app.setApplicationVersion('1.0.0')
+    app.setWindowIcon(QIcon(str(_resource('assets', 'icon.png'))))
     window = Window()
     control = Controller(window)
+    if MACOS:
+        _build_menu(window, control)
     window.show()
     result = app.exec()
     if MACOS:

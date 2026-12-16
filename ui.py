@@ -1,15 +1,16 @@
-"""译声的桌面控制窗；采集、翻译和播放均由主程序控制。"""
+"""Duologue desktop control window; capture, translation and playback are owned by main."""
 
 import sys
 from html import escape
 
 from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtGui import QFont, QKeySequence, QPainter, QPen, QShortcut, QTextCursor
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QLabel,
+    QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QMainWindow, QPushButton, QSizePolicy, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
+WINDOW_TITLE = "Duologue"
 _LIGHT = dict(canvas="#F4F6F7", surface="#FFFFFF", control="#E6ECEF", ink="#172629",
               secondary="#40565A", muted="#53686D", rule="#D1DDDE", danger="#A03225",
               accent="#00675D", hover="#00584F", on_accent="#FFFFFF")
@@ -24,12 +25,15 @@ QMainWindow { background: %(canvas)s; }
 QWidget { color: %(ink)s; selection-color: %(on_accent)s; selection-background-color: %(accent)s; }
 QPushButton, QComboBox, QLabel, QAbstractItemView, QLineEdit, QHeaderView::section { font-family: %(fonts)s; font-size: 14px; }
 QLabel#note { color: %(muted)s; font-size: 13px; }
-QLabel#brand { font-size: 19px; font-weight: bold; min-width: 54px; }
+QLabel#guide { color: %(muted)s; font-size: 12px; }
+QLabel#field { color: %(secondary)s; font-size: 13px; }
+QLabel#brand { font-size: 18px; font-weight: bold; }
+QFrame#panel { background: %(surface)s; border: 1px solid %(rule)s; border-radius: 8px; }
 QPushButton#duplex { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 QPushButton#subtitles { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 QPushButton, QComboBox {
-    background: %(surface)s; border: 1px solid %(rule)s; border-radius: 6px;
-    padding: 0 11px; min-height: 31px;
+    background: %(surface)s; border: 1px solid %(rule)s; border-radius: 7px;
+    padding: 0 11px; min-height: 32px;
 }
 QPushButton:hover, QComboBox:hover { background: %(control)s; }
 QPushButton:pressed, QPushButton:checked { background: %(control)s; color: %(accent)s; border-color: %(accent)s; }
@@ -38,12 +42,18 @@ QPushButton:checked:disabled { color: %(accent)s; background: %(surface)s; }
 QPushButton:focus, QComboBox:focus { border-color: %(accent)s; }
 QComboBox::drop-down { width: 26px; border: none; }
 QComboBox QAbstractItemView { background: %(surface)s; border: 1px solid %(rule)s; padding: 3px; }
-QPushButton#small { padding: 0 7px; min-height: 25px; font-size: 13px; }
-QPushButton#primary { min-width: 104px; min-height: 36px; border-width: 2px; font-weight: bold; }
+QPushButton#small { padding: 0 8px; min-height: 26px; font-size: 12px; }
+QPushButton#ghost { background: transparent; border: 1px solid transparent; color: %(secondary)s; padding: 0 9px; min-height: 30px; }
+QPushButton#ghost:hover { background: %(control)s; color: %(ink)s; }
+QPushButton#ghost:checked { background: %(control)s; color: %(accent)s; border-color: %(rule)s; }
+QPushButton#ghost:disabled { background: transparent; color: %(muted)s; }
+QPushButton#primary { min-width: 112px; min-height: 38px; border-width: 2px; font-weight: bold; }
 QPushButton#primary:enabled { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; }
 QPushButton#primary:hover { background: %(hover)s; }
 QPushButton#primary:pressed, QPushButton#primary:focus { border-color: %(ink)s; }
 QPushButton#mute:checked { color: %(danger)s; border-color: %(danger)s; }
+QPushButton#zoom_left { border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 0 8px; min-height: 26px; font-size: 12px; }
+QPushButton#zoom_right { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 8px; min-height: 26px; font-size: 12px; border-left: none; }
 QStackedWidget { background: %(surface)s; border: 1px solid %(rule)s; border-radius: 8px; padding: 4px; }
 QTextEdit { background: %(surface)s; border: none; }
 QLabel#empty { color: %(secondary)s; font-size: 16px; }
@@ -51,6 +61,63 @@ QLabel#empty { color: %(secondary)s; font-size: 16px; }
 _SAMPLE = "本机已测合成样本，非实时通话"
 _STATUS = dict(idle="待机", starting="正在连接", live="同传中", demo="样本体验",
                stopping="正在停止", error="出错了")
+
+
+class BrandMark(QWidget):
+    """Brand mark: two staggered subtitle lines (short on top), themed with the palette."""
+
+    def __init__(self, colors):
+        super().__init__()
+        self.colors = colors
+        self.setFixedSize(22, 22)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            w, h = self.width(), self.height()
+            painter.setBrush(QColor(self.colors["accent"]))
+            painter.drawRoundedRect(1, h * .20, w * .62, h * .25, h * .125, h * .125)
+            painter.setBrush(QColor(self.colors["ink"]))
+            painter.drawRoundedRect(1, h * .60, w - 2, h * .25, h * .125, h * .125)
+
+
+class _StatusDot(QWidget):
+    """State dot: outline while idle/connecting, filled while live/error; text state stays alongside."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(10, 10)
+        self.color, self.filled = "#53686D", False
+
+    def set(self, color, filled):
+        self.color, self.filled = color, filled
+        self.update()
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(QColor(self.color), 1.6))
+            painter.setBrush(QColor(self.color) if self.filled else Qt.NoBrush)
+            painter.drawEllipse(2, 2, 6, 6)
+
+
+class _Empty(QLabel):
+    """Empty transcript page: centred direction statement and a faint top-left watermark."""
+
+    def __init__(self, colors):
+        super().__init__()
+        self.colors = colors
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setOpacity(.12)
+            painter.setBrush(QColor(self.colors["ink"]))
+            painter.drawRoundedRect(18, 18, 15, 6, 3, 3)
+            painter.drawRoundedRect(18, 28, 25, 6, 3, 3)
 
 
 def text_label(text, name="note"):
@@ -62,7 +129,7 @@ def text_label(text, name="note"):
 
 class ChoiceBox(QComboBox):
     def wheelEvent(self, event):
-        # 回看字幕时不应因鼠标经过设备菜单而改变采集对象。
+        # Scrolling over a device menu while reviewing captions must not change the capture target.
         event.ignore()
 
     def paintEvent(self, event):
@@ -75,7 +142,7 @@ class ChoiceBox(QComboBox):
 
 
 class _Transcript(QTextEdit):
-    """每句话对应一个文本块，两路未定稿内容可交错更新。"""
+    """One text block per utterance; two unfinalised legs may interleave."""
 
     term_requested = Signal(str)
     allow_add_term = False
@@ -126,7 +193,7 @@ class _Transcript(QTextEdit):
             cursor.setPosition(block.position())
             cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
         elif not doc.isEmpty():
-            # Qt 会回收被滚出缓冲区的块，并将其句柄复用于新行。
+            # Qt recycles blocks scrolled out of the buffer and reuses their handles for new lines.
             if doc.blockCount() == doc.maximumBlockCount():
                 self.pending = {k: b for k, b in self.pending.items() if b != doc.begin()}
             cursor.movePosition(QTextCursor.End)
@@ -160,7 +227,7 @@ class Window(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("译声")
+        self.setWindowTitle(WINDOW_TITLE)
         self.resize(560, 612)
         self.setMinimumWidth(460)
         self.colors = _DARK if QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark else _LIGHT
@@ -177,11 +244,16 @@ class Window(QMainWindow):
         layout.setSpacing(10)
         top = QHBoxLayout()
         layout.addLayout(top)
-        brand = QLabel("译声")
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(7)
+        brand_row.addWidget(BrandMark(self.colors))
+        brand = QLabel("Duologue")
         brand.setObjectName("brand")
-        top.addWidget(brand)
+        brand_row.addWidget(brand)
+        top.addLayout(brand_row)
         segments = QHBoxLayout()
         segments.setSpacing(0)
+        segments.setContentsMargins(4, 0, 0, 0)
         top.addLayout(segments)
         modes = QButtonGroup(self)
         self.duplex = QPushButton("双向同传")
@@ -194,24 +266,29 @@ class Window(QMainWindow):
         self.duplex.setChecked(True)
         top.addStretch()
         self.refresh = QPushButton("刷新设备")
+        self.refresh.setObjectName("ghost")
         self.refresh.setToolTip("待机时每 3 秒自动检测。点击立即刷新，并检查本机 Gemini 凭据。")
         self.refresh.clicked.connect(self.refresh_requested)
         self.pin = QPushButton("置顶")
+        self.pin.setObjectName("ghost")
         self.pin.setCheckable(True)
         self.pin.toggled.connect(self._pin)
         top.addWidget(self.refresh)
         top.addWidget(self.pin)
 
-        self.setup = QWidget()
+        self.setup = QFrame()
+        self.setup.setObjectName("panel")
         layout.addWidget(self.setup)
         grid = QGridLayout(self.setup)
-        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setContentsMargins(12, 10, 12, 10)
         grid.setSpacing(8)
         grid.setColumnStretch(1, 1)
         self.meeting, self.mic, self.cable = ChoiceBox(), ChoiceBox(), ChoiceBox()
         self._duplex_widgets = []
         for row, (name, box) in enumerate((("会议应用", self.meeting), ("麦克风", self.mic), ("虚拟线", self.cable))):
             label = QLabel(name)
+            label.setObjectName("field")
+            label.setFixedWidth(56)
             if box is not self.meeting:
                 self._duplex_widgets.extend((label, box))
             label.setBuddy(box)
@@ -224,15 +301,20 @@ class Window(QMainWindow):
             grid.addWidget(label, row, 0)
             grid.addWidget(box, row, 1, 1, 1 if box is self.cable else 2)
         self.install = QPushButton("获取 BlackHole" if MACOS else "获取 VB-CABLE")
+        self.install.setObjectName("small")
         self.install.setToolTip("查看虚拟麦克风安装说明和官方下载入口")
         self.install.clicked.connect(self.install_requested)
         grid.addWidget(self.install, 2, 2)
-        self.guide = text_label("")
-        self.guide.setWordWrap(True)
-        grid.addWidget(self.guide, 3, 0, 1, 3)
+        self.guide = text_label("", "guide")
+        self.guide.setWordWrap(False)
+        self.guide.setToolTip("首次使用需允许屏幕与系统音频录制；双向模式另需麦克风权限。\n浏览器按应用采集，可能包含其他标签页的声音。"
+                              if MACOS else "浏览器按进程采集，可能包含其他标签页的声音。")
+        layout.addWidget(self.guide)
 
         toolbar = QHBoxLayout()
         layout.addLayout(toolbar)
+        self.dot = _StatusDot()
+        toolbar.addWidget(self.dot)
         self.status = QLabel()
         self.detail = text_label("")
         self.detail.setWordWrap(True)
@@ -249,25 +331,32 @@ class Window(QMainWindow):
         self.glossary.setToolTip("设置常用名称和指定译法，下次开始时生效")
         toolbar.addWidget(self.glossary)
         self.pages = QStackedWidget()
-        self.empty = QLabel()
+        self.empty = _Empty(self.colors)
         self.empty.setObjectName("empty")
         self.empty.setAlignment(Qt.AlignCenter)
         self.transcript = _Transcript(self.colors)
         self.pages.addWidget(self.empty)
         self.pages.addWidget(self.transcript)
         layout.addWidget(self.pages, 1)
-        for text, hint, delta, key in (("A−", "缩小字幕", -1, "Ctrl+-"), ("A+", "放大字幕", 1, "Ctrl+=")):
+        self.zoom = QWidget()
+        zoom_layout = QHBoxLayout(self.zoom)
+        zoom_layout.setContentsMargins(0, 0, 0, 0)
+        zoom_layout.setSpacing(0)
+        for text, hint, delta, key, name in (("A−", "缩小字幕", -1, "Ctrl+-", "zoom_left"),
+                                              ("A+", "放大字幕", 1, "Ctrl+=", "zoom_right")):
             button = QPushButton(text)
-            button.setObjectName("small")
+            button.setObjectName(name)
             button.setToolTip(f"{hint} ({key})")
             button.setAccessibleName(hint)
             button.clicked.connect(lambda _, d=delta: self._zoom(d))
             QShortcut(QKeySequence(key), self, activated=lambda d=delta: self._zoom(d))
-            toolbar.addWidget(button)
+            zoom_layout.addWidget(button)
+        toolbar.addWidget(self.zoom)
 
         actions = QHBoxLayout()
         layout.addLayout(actions)
         self.demo = QPushButton("样本体验")
+        self.demo.setObjectName("ghost")
         self.demo.setToolTip("由本机播放器播放合成音频并展示字幕，不接入会议")
         self.demo.clicked.connect(self._demo)
         self.sample_note = text_label(_SAMPLE)
@@ -361,6 +450,7 @@ class Window(QMainWindow):
         both = self.duplex.isChecked()
         idle = state in ("idle", "error")
         self.setup.setVisible(idle)
+        self.guide.setVisible(idle)
         self.refresh.setVisible(idle)
         self.glossary.setVisible(idle)
         self.transcript.allow_add_term = idle and not self._sample
@@ -387,22 +477,20 @@ class Window(QMainWindow):
             issue = ("请检查 BlackHole 2ch 输入和输出端，或选择「只看字幕」。" if MACOS else
                      "请在 Windows 声音设置中启用 CABLE Output，或选择「只看字幕」。")
         if not both:
-            guide = "请在会议应用中自行静音麦克风，否则对方仍会听到你的原声。"
+            guide = "会议内请自行静音麦克风，否则对方仍会听到你的原声。"
         elif missing_cable:
             driver = "BlackHole 2ch" if MACOS else "VB-CABLE"
             guide = f"双向同传需安装 {driver}，暂不安装可选「只看字幕」。"
         else:
             endpoint = "BlackHole 2ch" if MACOS else "CABLE Output"
-            guide = f"会议应用中，麦克风选 {endpoint}，扬声器选耳机。"
-        if MACOS:
-            guide += "\n首次使用需允许屏幕与系统音频录制；双向模式另需麦克风权限。"
-        browser = "浏览器按应用采集" if MACOS else "浏览器按进程采集"
-        self.guide.setText(guide + f"\n{browser}，可能包含其他标签页的声音。")
+            guide = f"会议内：麦克风选 {endpoint} · 扬声器选耳机"
+        self.guide.setText(guide)
         self.empty.setText("对方说英语   →   我看简体字幕" + ("\n我说普通话   →   对方听英语" if both else ""))
         title = "字幕中" if state == "live" and not both else _STATUS[state]
         tone = "danger" if state == "error" else "muted" if state == "idle" else "accent"
         if idle and issue:
             title, tone = "需检查", "danger"
+        self.dot.set(self.colors[tone], state in ("live", "error"))
         self.status.setText(title)
         self.status.setStyleSheet(f'color: {self.colors[tone]}; font-weight: bold;')
         detail = " ".join(self._message.split())

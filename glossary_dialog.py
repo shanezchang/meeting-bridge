@@ -24,6 +24,9 @@ QHeaderView::section, QTableCornerButton::section { background: %(control)s; col
             border: none; border-right: 1px solid %(rule)s; border-bottom: 1px solid %(rule)s; padding: 6px; }
 QLabel#count { font-size: 13px; color: %(accent)s; }
 QLabel#warning { color: %(danger)s; font-size: 13px; }
+QLabel#brand { font-size: 18px; font-weight: bold; }
+QPushButton#primary { min-width: 104px; min-height: 32px; border: 2px solid %(accent)s; border-radius: 7px; background: %(accent)s; color: %(on_accent)s; font-weight: bold; }
+QPushButton#primary:hover { background: %(hover)s; border-color: %(hover)s; }
 """
 
 
@@ -31,7 +34,7 @@ class GlossaryDialog(QDialog):
     def __init__(self, parent, book, path, selected=''):
         super().__init__(parent)
         self.path = path
-        self.setWindowTitle('译声 · 个人术语库')
+        self.setWindowTitle('Duologue · 个人术语库')
         self.resize(660, 530)
         self.setMinimumSize(560, 410)
         self.setStyleSheet(_STYLE % parent.colors)

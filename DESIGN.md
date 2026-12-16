@@ -1,28 +1,35 @@
 ---
-name: 译声
+name: duologue
 archetype: high-density-workbench
 ---
 
-# 译声 · Windows 与 macOS 个人会议控制窗
+# Duologue — personal meeting control window for macOS and Windows
 
-一扇可置顶的字幕窗，待机时在上方接线，通话时让出空间给字幕。保留原生标题栏、系统缩放和键盘导航。底部固定开始或停止，整窗只有这一个高强调操作。
+An always-on-top caption window: connection controls sit above while idle, and during a call the transcript takes the room. It keeps the native title bar, system scaling and keyboard navigation. Start/stop is pinned to the bottom and is the only high-emphasis action in the window.
 
-## 语义色
+## Brand
 
-随系统启动配色选择一套经对比度校准的 Qt 色值。macOS 使用本机苹方简体；密钥设置只在待机显示，密码输入框始终留空，不回显已保存的值。虚拟设备和权限说明须对应当前操作系统。
+- Name: **Duologue** (a conversation between two people). The interface copy is currently Chinese (the tool is built around Mandarin–English meetings).
+- Mark: two staggered subtitle lines (short on top, long below), deep teal `#00675D` + ink `#172629`. The app icon is the same mark on a paper rounded square; `assets/icon.svg` is the source and `scripts/make-icons.py` generates `icon.icns` / `icon.ico` / `icon.png`.
+- Top-bar lockup: 22 px single-colour mark + Duologue (18 px bold); the empty transcript shows the same mark as a 12% watermark in the top-left.
+- No emoji or system symbols as brand marks; macOS applies the icon mask and appearance variants.
 
-| 角色 | 浅色 | 深色 |
+## Semantic colors
+
+The Qt values are chosen at system startup from a contrast-calibrated palette, light or dark. macOS uses the local PingFang SC; the key field is only shown while idle, its input is always empty and never echoes the stored value. Virtual-device and permission instructions must match the current operating system.
+
+| Role | Light | Dark |
 | --- | --- | --- |
-| 画布 / 阅读面 / 控件底 | `#F4F6F7` / `#FFFFFF` / `#E6ECEF` | `#151C20` / `#1E282D` / `#29383C` |
-| 正文 / 次要 / 说明 | `#172629` / `#40565A` / `#53686D` | `#EEF5F5` / `#C5D3D4` / `#9FB6B8` |
-| 细线 / 异常 | `#D1DDDE` / `#A03225` | `#3A4B4F` / `#FFAB98` |
-| 强调 / 悬停 / 反白字 | `#00675D` / `#00584F` / `#FFFFFF` | `#72DECD` / `#91EBDD` / `#072F2C` |
+| Canvas / reading surface / control fill | `#F4F6F7` / `#FFFFFF` / `#E6ECEF` | `#151C20` / `#1E282D` / `#29383C` |
+| Text / secondary / muted | `#172629` / `#40565A` / `#53686D` | `#EEF5F5` / `#C5D3D4` / `#9FB6B8` |
+| Rule / danger | `#D1DDDE` / `#A03225` | `#3A4B4F` / `#FFAB98` |
+| Accent / hover / on-accent | `#00675D` / `#00584F` / `#FFFFFF` | `#72DECD` / `#91EBDD` / `#072F2C` |
 
-正文对画布 ≥ 14:1，说明对控件底 ≥ 4.9:1，主操作文字 ≥ 6.7:1。状态必须同时有中文文字，不靠颜色区分方向或静音。
+Body text on canvas ≥ 14:1, notes on control fill ≥ 4.9:1, primary button text ≥ 6.7:1. State is always also carried by Chinese text, never by colour alone for direction or mute.
 
-## 阅读与操作
+## Reading and interaction
 
-- 本机 Microsoft YaHei UI，缺失时用思源黑体 CN / Noto Sans SC；控件 14 px、说明 12–13 px；字幕方向在前，中文约 20 px，英文约 15 px。数值用等宽数字。按系统 DPI 缩放。
-- 16 px 外边距，8 px 控件间距，1 px 分隔线，6–8 px 圆角。设备名不能撑宽窗口；字幕可换行、选取、滚动，回看时不抢回底部。
-- 待机不采集，进程必须手选。缺设备、错误与合成样本就地说明，不弹窗。高频操作、字幕刷新及静音零动效；原生按下反馈和清晰焦点，满足减少动态效果偏好。
-- 拒绝霓虹渐变、玻璃字幕底、装饰阴影与卡片墙、无意义波形和外链字体；不把示例伪装成实时通话。
+- Microsoft YaHei UI locally, falling back to Source Han Sans CN / Noto Sans SC; controls 14 px, notes 12–13 px; direction label first, Chinese ~20 px, English ~15 px. Numerals use tabular figures. Everything scales with system DPI.
+- 16 px outer margin, 8 px control spacing, 1 px rules, 6–8 px radii. Device names must not stretch the window; captions wrap, select and scroll, and reviewing history does not snap back to the bottom.
+- Idle never captures; the process must be chosen by hand. Missing devices, errors and synthetic samples are explained in place, not in dialogs. High-frequency actions, caption updates and mute have no animation; native pressed feedback and clear focus remain, respecting reduced-motion preferences.
+- Rejected: neon gradients, glass caption surfaces, decorative shadows and card walls, meaningless waveforms, and external fonts; sample audio is never presented as a live call.

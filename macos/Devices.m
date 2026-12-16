@@ -146,7 +146,7 @@ static NSString *micPermission(MBCancelled cancelled) {
     if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusNotDetermined) {
         NSString *usage = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
         if (![usage isKindOfClass:NSString.class] || !usage.length)
-            return @"应用缺少麦克风用途说明，请使用完整的译声应用。";
+            return @"应用缺少麦克风用途说明，请使用完整的 Duologue 应用。";
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(__unused BOOL granted) {
             dispatch_semaphore_signal(done);
@@ -155,7 +155,7 @@ static NSString *micPermission(MBCancelled cancelled) {
             return @"等待麦克风授权超时，请确认权限后再开始。";
     }
     return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized
-           ? nil : @"请在系统设置的“隐私与安全性 → 麦克风”中允许译声访问。";
+           ? nil : @"请在系统设置的“隐私与安全性 → 麦克风”中允许 Duologue 访问。";
 }
 
 static BOOL boundTo(AudioQueueRef queue, NSString *uid) {

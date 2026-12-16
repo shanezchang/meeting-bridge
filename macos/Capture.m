@@ -7,7 +7,7 @@
 #include <unistd.h>
 
 static NSString *const MBMissingApp = @"所选应用已退出或不可回采，请重新选择会议应用。";
-static NSString *const MBPermission = @"请在系统设置的「隐私与安全性 → 屏幕与系统音频录制」中允许译声，重启译声后重试。";
+static NSString *const MBPermission = @"请在系统设置的「隐私与安全性 → 屏幕与系统音频录制」中允许 Duologue，重启 Duologue 后重试。";
 
 static NSString *MBAppBundle(NSRunningApplication *app) {
     if (app.processIdentifier <= 0 || app.processIdentifier == getpid() ||
