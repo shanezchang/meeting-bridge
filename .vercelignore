@@ -1,0 +1,12 @@
+.git/
+.venv/
+.impeccable/
+**/__pycache__/
+**/.vercel/
+**/.env*
+.env*
+build/
+dist/
+docs/
+*.dmg
+*.zip

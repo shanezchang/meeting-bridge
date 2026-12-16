@@ -17,3 +17,6 @@ __pycache__/
 !/samples/en-source.wav
 !/samples/zh-to-en.wav
 .DS_Store
+
+.vercel/
+.impeccable/

@@ -5,6 +5,8 @@ Duologue is a local desktop meeting interpreter for Mandarin–English meetings 
 - **Subtitles** — the other side speaks English; you read Simplified Chinese subtitles in a small always-on-top window.
 - **Two-way interpretation** — you speak Mandarin; your voice is translated into English speech and routed into the meeting through a virtual audio cable (BlackHole 2ch on macOS, VB-CABLE on Windows), while the other side hears the translation.
 
+Website: [duologue-meeting.vercel.app](https://duologue-meeting.vercel.app/) · [中文](https://duologue-meeting.vercel.app/zh/)
+
 Audio is processed only while you explicitly start a session: the selected meeting application (or browser) is captured per application on macOS via ScreenCaptureKit and per audio session on Windows via WASAPI, optionally together with a physical microphone. Nothing is recorded, and no meeting bot or account is involved.
 
 ## Screenshots
@@ -14,6 +16,8 @@ Audio is processed only while you explicitly start a session: the selected meeti
 | ![Idle](docs/screenshots/idle.png) | ![Live](docs/screenshots/live.png) |
 
 *Offscreen renders of the UI with sample device data and sample captions.*
+
+Prebuilt installers are attached to [GitHub Releases](https://github.com/shanezchang/meeting-bridge/releases/latest).
 
 ## Requirements
 
