@@ -39,7 +39,7 @@ wheels = [
 [[package]]
 name = "duologue"
 version = "1.0.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "certifi", marker = "sys_platform == 'darwin'" },
     { name = "opencc" },

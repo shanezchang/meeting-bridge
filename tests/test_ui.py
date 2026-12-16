@@ -12,10 +12,10 @@ from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-import main
-from glossary import Glossary, Term
-from glossary_dialog import GlossaryDialog
-from ui import Window
+from duologue import main
+from duologue.glossary import Glossary, Term
+from duologue.glossary_dialog import GlossaryDialog
+from duologue.ui import Window
 
 
 DEVICES = {"meetings": [("42:111", "Meeting"), ("57:200", "Other")],

@@ -1,23 +1,23 @@
 #!/bin/bash
 set -euo pipefail
-root="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
-    printf '%s\n' '请在 Apple 芯片 Mac 的原生终端运行，不支持 Windows 或 Rosetta。' >&2
+    printf '%s\n' 'Run this in a native terminal on an Apple Silicon Mac; Windows and Rosetta are not supported.' >&2
     exit 1
 fi
 if (( $(sw_vers -productVersion | cut -d. -f1) < 14 )); then
-    printf '%s\n' '需要 macOS 14 或更高版本。' >&2
+    printf '%s\n' 'macOS 14 or later is required.' >&2
     exit 1
 fi
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 if ! xcode-select -p >/dev/null 2>&1; then
-    printf '%s\n' '请先在终端运行 xcode-select --install，安装苹果命令行工具后重试。' >&2
+    printf '%s\n' 'Run xcode-select --install first, then try again.' >&2
     exit 1
 fi
 if ! command -v uv >/dev/null; then
-    printf '%s\n' '请先安装 uv（如已装 Homebrew，可运行 brew install uv），然后重试。' >&2
+    printf '%s\n' 'Install uv first (for example: brew install uv), then try again.' >&2
     exit 1
 fi
 stamp="$(date +%Y%m%d-%H%M%S)-$$"
@@ -25,19 +25,19 @@ work="$root/build/macos/$stamp"
 dest="$root/dist/macos-$stamp"
 mkdir -p "$work" "$dest"
 
-printf '%s\n' '编译 Apple Silicon 音频与钥匙串组件…'
+printf '%s\n' 'Building Apple Silicon audio and keychain components…'
 xcrun --sdk macosx clang -dynamiclib -arch arm64 -mmacosx-version-min=14.0 \
     -fobjc-arc -fblocks -O2 -Wall -Werror=implicit-function-declaration -Werror=return-type \
     -install_name @rpath/libDuologue.dylib \
-    macos/Bridge.m macos/Capture.m macos/Devices.m macos/Secure.m \
+    native/macos/Bridge.m native/macos/Capture.m native/macos/Devices.m native/macos/Secure.m \
     -framework Foundation -framework AppKit -framework Security -framework CoreGraphics \
     -framework CoreAudio -framework AudioToolbox -framework AVFoundation \
     -framework CoreMedia -framework ScreenCaptureKit \
     -o "$root/build/macos/libDuologue.dylib"
 
 uv sync --locked --group build
-uv run --locked --group build python -E -s -B -X utf8 -m unittest -v test_mac test_live.TestCalls
-uv run --locked --group build python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/Duologue.spec"
+uv run --locked --group build python -E -s -B -X utf8 -m unittest -v tests.test_mac tests.test_live.TestCalls
+uv run --locked --group build python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/packaging/Duologue.spec"
 app="$dest/Duologue.app"
 for binary in "$app/Contents/MacOS/Duologue" "$app/Contents/Frameworks/libDuologue.dylib"; do
     arch="$(xcrun lipo -archs "$binary")"
@@ -65,4 +65,4 @@ trap '/usr/bin/hdiutil detach "$work/mount"' EXIT
 /usr/bin/codesign --verify --deep --strict "$work/mount/Duologue.app"
 QT_QPA_PLATFORM=offscreen "$work/mount/Duologue.app/Contents/MacOS/Duologue" --self-check
 /usr/bin/shasum -a 256 "$dmg"
-printf '构建完成：%s\n' "$dmg"
+printf 'Built: %s\n' "$dmg"

@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from glossary import Glossary, MAX_ACTIVE, Term, protect, unprotect
-import live
+from duologue import live
+from duologue.glossary import Glossary, MAX_ACTIVE, Term, protect, unprotect
 
 
 class GlossaryTests(unittest.TestCase):

@@ -34,7 +34,7 @@ Prebuilt installers are attached to [GitHub Releases](https://github.com/shanezc
 ### macOS (Apple Silicon)
 
 ```sh
-bash build-mac.command
+bash scripts/build-mac.command
 ```
 
 Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCaptureKit, Keychain), packages `Duologue.app` with PyInstaller, verifies the signature, Info.plist and icon, runs the offline self-check, and writes `dist/macos-<stamp>/Duologue-arm64.dmg`.
@@ -42,8 +42,8 @@ Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCapture
 ### Windows (x64)
 
 ```powershell
-./build.ps1             # build only
-./build.ps1 -Install    # build and add a Desktop shortcut
+./scripts/build.ps1             # build only
+./scripts/build.ps1 -Install    # build and add a Desktop shortcut
 ```
 
 Output: `dist/<stamp>/Duologue/Duologue.exe`. In CI, pass `-AllowMissingCredential` when no Gemini credential exists on the runner.
@@ -53,11 +53,11 @@ Both build scripts run `uv sync --locked --group build` first, so the environmen
 ### Tests
 
 ```sh
-uv sync --locked
-uv run --locked python -m unittest -v test_mac test_live.TestCalls
+uv sync --locked --group build
+uv run --locked python -m unittest -v tests.test_mac tests.test_live.TestCalls
 ```
 
-Other test modules: `test_ui`, `test_glossary`, `test_audio`, `test_mac`.
+Other test modules: `tests.test_ui`, `tests.test_glossary`, `tests.test_audio` (Windows only). The macOS native tests need `build/macos/libDuologue.dylib`, which `scripts/build-mac.command` compiles first.
 
 ## Setup and use
 
@@ -87,17 +87,16 @@ The **术语库** (glossary) editor stores personal names, product names and pre
 
 | Path | Purpose |
 | --- | --- |
-| `main.py` | Application entry point, controller, menus, key handling, package self-check |
-| `ui.py` | Qt Widgets control window and design tokens |
-| `live.py` | Two independent Gemini Live Translate sessions and safe reconnection |
-| `mac_audio.py`, `mac_native.py`, `macos/` | Objective-C bridge: ScreenCaptureKit capture, CoreAudio HAL/AudioQueue, Keychain, AES/HMAC envelope |
-| `audio.py` | Windows WASAPI COM capture/playback and process-level routing |
-| `glossary.py`, `glossary_dialog.py` | Personal glossary storage and editor |
+| `src/duologue/` | Python package — `main.py` entry point and controller, `ui.py` Qt Widgets window, `live.py` Gemini Live Translate sessions, `mac_audio.py` / `mac_native.py` / `audio.py` audio backends, `glossary.py` / `glossary_dialog.py` glossary |
+| `src/duologue/samples/` | Synthetic demo audio and sample transcript |
+| `native/macos/` | Objective-C bridge: ScreenCaptureKit capture, CoreAudio HAL/AudioQueue, Keychain, AES/HMAC envelope |
+| `packaging/Duologue.spec` | PyInstaller bundle definition for macOS and Windows |
+| `scripts/` | `build-mac.command`, `build.ps1`, `make-icons.py` |
+| `tests/` | unittest suite (UI, Gemini session logic, glossary, macOS and Windows audio) |
 | `assets/` | App icon sources and generated icns/ico/png |
-| `scripts/make-icons.py` | Regenerates icons from `assets/icon.svg` |
-| `DESIGN.md` | Visual and interaction specification |
+| `docs/` | `DESIGN.md`, `PRODUCT.md` and UI screenshots |
+| `site/` | English and Chinese project website (static, deployed on Vercel) |
 | `pyproject.toml`, `uv.lock`, `.python-version` | uv project metadata, lockfile and pinned Python version |
-| `samples/` | Synthetic demo audio and sample transcript |
 
 ## Known limitations
 

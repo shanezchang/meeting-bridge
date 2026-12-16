@@ -11,10 +11,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-import mac_audio
-import mac_native
-import main
-import ui
+from duologue import mac_audio, mac_native, main, ui
 
 
 class MacAudioTests(unittest.TestCase):

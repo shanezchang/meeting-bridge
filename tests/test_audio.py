@@ -18,7 +18,7 @@ from unittest.mock import patch
 if sys.platform != 'win32':
     raise unittest.SkipTest('Windows WASAPI only')
 
-import audio
+from duologue import audio
 
 
 @contextmanager

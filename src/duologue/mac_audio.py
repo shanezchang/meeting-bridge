@@ -5,7 +5,7 @@ import time
 
 import psutil
 
-import mac_native as bridge
+from duologue import mac_native as bridge
 
 _MEETINGS = {'us.zoom.xos', 'com.tencent.meeting', 'com.microsoft.teams2',
              'com.microsoft.teams', 'com.electron.lark', 'com.electron.larkinternational'}

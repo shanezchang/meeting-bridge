@@ -11,7 +11,7 @@ static project (`framework: null`, `trailingSlash: true` in `vercel.json`).
 - `index.html`, `zh/index.html`: pre-rendered English and Chinese pages, each
   with self-canonical URLs, reciprocal hreflang (`en`, `zh-CN`, `x-default`)
   and SoftwareApplication JSON-LD.
-- `styles.css`: design tokens inherited from the app's `DESIGN.md` (paper,
+- `styles.css`: design tokens inherited from the app's `docs/DESIGN.md` (paper,
   ink, deep teal, dark download band) and responsive rules.
 - `assets/live.png`, `assets/idle.png`: offscreen renders of the real Qt window
   with synthetic captions and sample devices (copies of `docs/screenshots/`).

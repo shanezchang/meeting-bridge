@@ -6,8 +6,8 @@ from PySide6.QtWidgets import (
     QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from glossary import Glossary, MAX_ACTIVE, MAX_ROWS, Term
-from ui import text_label
+from duologue.glossary import Glossary, MAX_ACTIVE, MAX_ROWS, Term
+from duologue.ui import text_label
 
 _STYLE = """
 QDialog { background: %(canvas)s; }

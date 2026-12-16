@@ -10,27 +10,28 @@ from PySide6.QtCore import QLockFile, QObject, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
-from glossary import Glossary, PATH as GLOSSARY_PATH, simplify
-from glossary_dialog import GlossaryDialog
-from live import Call, CallError, credential_available, tls_context
-from ui import WINDOW_TITLE, Window
+from duologue.glossary import Glossary, PATH as GLOSSARY_PATH, simplify
+from duologue.glossary_dialog import GlossaryDialog
+from duologue.live import Call, CallError, credential_available, tls_context
+from duologue.ui import WINDOW_TITLE, Window
 
 MACOS = sys.platform == 'darwin'
 if MACOS:
-    import mac_native
-    from mac_audio import devices, PreviewPlayer
+    from duologue import mac_native
+    from duologue.mac_audio import devices, PreviewPlayer
 else:
     import win32api
     import win32event
     import win32gui
     import winerror
-    from audio import devices
+    from duologue.audio import devices
 
-SAMPLES = Path(__file__).resolve().parent / 'samples'
+SAMPLES = (Path(sys._MEIPASS) / 'samples' if getattr(sys, 'frozen', False)
+           else Path(__file__).resolve().parent / 'samples')
 
 
 def _resource(*parts):
-    base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+    base = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2]
     return base.joinpath(*parts)
 
 

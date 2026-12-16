@@ -37,7 +37,7 @@ Users install a local app, store a Gemini API key in the OS keychain/credential 
 
 ## Brand Commitments
 
-- Name: Duologue. Mark: two staggered subtitle bars (short on top, long below). Palette from `DESIGN.md`: paper `#F4F6F7`, ink `#172629`, deep teal `#00675D`, with the dark palette for the closing download section.
+- Name: Duologue. Mark: two staggered subtitle bars (short on top, long below). Palette from `docs/DESIGN.md`: paper `#F4F6F7`, ink `#172629`, deep teal `#00675D`, with the dark palette for the closing download section.
 - Public site origin: `https://duologue-meeting.vercel.app`
 - Source: `https://github.com/shanezchang/meeting-bridge`
 
@@ -51,7 +51,7 @@ Users install a local app, store a Gemini API key in the OS keychain/credential 
 
 - Show the real mechanism — two routes, per-app capture, virtual cable — instead of claims.
 - State limits plainly: notarization gap, Chinese UI copy, Gemini API key, virtual audio driver.
-- Quiet, editorial presentation consistent with the app's `DESIGN.md`.
+- Quiet, editorial presentation consistent with the app's `docs/DESIGN.md`.
 
 ## Accessibility & Inclusion
 

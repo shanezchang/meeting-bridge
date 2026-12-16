@@ -10,7 +10,7 @@ from opencc import OpenCC
 from PySide6.QtCore import QIODevice, QSaveFile
 
 if sys.platform == 'darwin':
-    from mac_native import protect, unprotect
+    from duologue.mac_native import protect, unprotect
     PATH = Path.home() / 'Library' / 'Application Support' / 'dev.walle.yisheng' / 'glossary.dat'
 else:
     import pywintypes

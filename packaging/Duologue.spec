@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 from PyInstaller.utils.hooks import collect_delvewheel_libs_directory
 
-root = Path(SPECPATH)
+root = Path(SPECPATH).parent
 mac = sys.platform == 'darwin'
 if mac:
     datas = []
@@ -12,13 +12,13 @@ else:
     datas, binaries = collect_delvewheel_libs_directory('opencc')
 datas.append((str(root / 'assets' / 'icon.png'), 'assets'))
 for name in ('result.json', 'zh-to-en.wav', 'en-source.wav'):
-    datas.append((str(root / 'samples' / name), 'samples'))
+    datas.append((str(root / 'src' / 'duologue' / 'samples' / name), 'samples'))
 
 # CredRead constructs a LastWritten timestamp using an import inside win32cred.pyd.
 excluded = ['numpy', 'tkinter', 'unittest']
-excluded += (['audio', 'sounddevice', 'win32crypt', 'win32cred', 'win32event', 'win32api',
-              'win32gui', 'winerror', 'pywintypes'] if mac else ['mac_audio', 'mac_native'])
-a = Analysis([str(root / 'main.py')], datas=datas, binaries=binaries,
+excluded += (['duologue.audio', 'sounddevice', 'win32crypt', 'win32cred', 'win32event', 'win32api',
+              'win32gui', 'winerror', 'pywintypes'] if mac else ['duologue.mac_audio', 'duologue.mac_native'])
+a = Analysis([str(root / 'src' / 'duologue' / 'main.py')], datas=datas, binaries=binaries,
              hiddenimports=[] if mac else ['win32timezone'], excludes=excluded)
 
 # The upstream hooks collect all conversion pairs and all OS/CPU variants.

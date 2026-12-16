@@ -12,15 +12,15 @@ from urllib.parse import quote
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
-from glossary import simplify
+from duologue.glossary import simplify
 
 if sys.platform == 'darwin':
     import certifi
-    import mac_native
-    from mac_audio import AudioIO
+    from duologue import mac_native
+    from duologue.mac_audio import AudioIO
 else:
     import win32cred
-    from audio import AudioIO
+    from duologue.audio import AudioIO
 
 _ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 _MODEL = 'models/gemini-4-live-translate'

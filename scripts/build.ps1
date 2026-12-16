@@ -1,15 +1,16 @@
 ﻿param([switch]$Install, [switch]$AllowMissingCredential)
 
 $ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$work = Join-Path $PSScriptRoot "build/$stamp"
-$dist = Join-Path $PSScriptRoot "dist/$stamp"
+$work = Join-Path $root "build/$stamp"
+$dist = Join-Path $root "dist/$stamp"
 
-Push-Location $PSScriptRoot
+Push-Location $root
 try {
     uv sync --locked --group build
     if ($LASTEXITCODE -ne 0) { throw "uv sync failed: $LASTEXITCODE" }
-    uv run --locked --group build python -I -B -X utf8 -m PyInstaller --log-level WARN --workpath $work --distpath $dist "$PSScriptRoot/Duologue.spec"
+    uv run --locked --group build python -I -B -X utf8 -m PyInstaller --log-level WARN --workpath $work --distpath $dist "$root/packaging/Duologue.spec"
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed: $LASTEXITCODE" }
 } finally {
     Pop-Location
@@ -27,7 +28,7 @@ try {
 if ($check.ExitCode -eq 5 -and $AllowMissingCredential) {
     Write-Output 'Skipping Gemini credential check (CI build).'
 } elseif ($check.ExitCode -eq 5) {
-    throw '请检查 Windows 音频服务和当前用户的 Gemini 凭据。'
+    throw 'Check the Windows audio service and the Gemini credential for this user.'
 } elseif ($check.ExitCode -ne 0) {
     throw "Offline package check failed: $($check.ExitCode)"
 }

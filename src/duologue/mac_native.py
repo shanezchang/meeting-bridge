@@ -10,7 +10,8 @@ _Cancelled = ct.CFUNCTYPE(ct.c_int)
 
 @cache
 def _lib():
-    directory = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).parent / 'build' / 'macos'
+    directory = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False)
+                 else Path(__file__).resolve().parents[2] / 'build' / 'macos')
     lib = ct.CDLL(str(directory / 'libDuologue.dylib'))
     ptr, string, number = ct.c_void_p, ct.c_char_p, ct.c_int
     for name, result, args in (

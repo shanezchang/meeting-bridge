@@ -8,10 +8,11 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-import live
-from glossary import Glossary, Term
+from duologue import live
+from duologue.glossary import Glossary, Term
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = ROOT / 'src' / 'duologue' / 'samples'
 BOTH = {'mic': 'test mic', 'meeting': 'test meeting', 'cable': 'test cable'}
 
 
@@ -246,7 +247,7 @@ class TestLiveModel(unittest.IsolatedAsyncioTestCase):
                 await task
                 self.fail('Not connected')
             zh = ROOT.parent / 'sokuji-research/gemini-test-20261215-154657/zh-source.wav'
-            en = ROOT / 'samples/en-source.wav'
+            en = SAMPLES / 'en-source.wav'
             with wave.open(str(zh)) as mic, wave.open(str(en)) as remote:
                 for _ in range(350):
                     call.audio.mic(mic.readframes(1200).ljust(2400, b'\0'))
@@ -267,8 +268,7 @@ class TestDesktop(unittest.TestCase):
         import subprocess
         import sys
         import time
-        import audio
-        import main
+        from duologue import audio, main
 
         playback = '''
 from array import array
@@ -301,7 +301,7 @@ with sd.RawOutputStream(device=idx, samplerate=24000, channels=1, dtype='int16',
                 time.sleep(.015)
 
         proc = subprocess.Popen([sys._base_executable, '-I', '-B', '-c', playback, sys.prefix,
-                                 str(ROOT / 'samples/en-source.wav')], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                                 str(SAMPLES / 'en-source.wav')], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             self.assertEqual(proc.stdout.readline().strip(), b'ready')
             app.processEvents()
