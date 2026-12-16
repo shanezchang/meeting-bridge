@@ -41,6 +41,10 @@ uv run --locked --group build python -E -s -B -X utf8 -m unittest -v \
     tests.test_audition tests.test_hotkey tests.test_overlay tests.test_preflight
 uv run --locked --group build python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/packaging/Duologue.spec"
 app="$dest/Duologue.app"
+# Keep a stable designated requirement across rebuilds so macOS TCC grants and
+# keychain trust survive app updates (ad-hoc default would pin the cdhash).
+/usr/bin/codesign --force --deep --sign - --identifier dev.walle.yisheng \
+    --requirements '=designated => identifier "dev.walle.yisheng"' "$app"
 for binary in "$app/Contents/MacOS/Duologue" "$app/Contents/Frameworks/libDuologue.dylib"; do
     arch="$(xcrun lipo -archs "$binary")"
     printf '%s: %s\n' "$binary" "$arch"
