@@ -55,6 +55,8 @@ class WindowTests(unittest.TestCase):
             QFontDatabase.addApplicationFont("C:/Windows/Fonts/msyh.ttc")
 
     def setUp(self):
+        self.settings_path = Path(self.enterContext(TemporaryDirectory())) / 'settings.json'
+        self.enterContext(patch.object(main, 'SETTINGS_PATH', self.settings_path))
         self.w = Window()
         self.w.setAttribute(Qt.WA_DontShowOnScreen)
         self.w.show()
@@ -64,6 +66,44 @@ class WindowTests(unittest.TestCase):
 
     def test_brand_window_title(self):
         self.assertEqual(self.w.windowTitle(), "Duologue")
+
+    def test_voice_and_engine_choices_persist_and_hide_in_subtitles_mode(self):
+        self.enterContext(patch.object(main, 'devices', return_value=DEVICES))
+        self.enterContext(patch.object(main, 'credential_available', return_value=True))
+        terms = Path(self.enterContext(TemporaryDirectory())) / 'terms.dat'
+        ctl = main.Controller(self.w, terms, self.settings_path)
+        self.addCleanup(ctl.shutdown)
+        self.pump(lambda: ctl.scan is None)
+        # Advanced tuning drawer starts collapsed for a calmer idle workspace, showing a 1-line summary.
+        self.assertFalse(self.w.advanced_box.isVisible())
+        self.assertIn('自动复刻本人声线', self.w.tuning_summary.text())
+        self.w.more_btn.click()
+        self.assertTrue(self.w.voice.isVisible())
+        self.assertTrue(self.w.engine.isVisible())
+        self.assertEqual(self.w.voice.currentData(), 'auto')
+        self.assertEqual(self.w.engine.currentData(), 'fast')
+        self.w.voice.setCurrentIndex(self.w.voice.findData('Kore'))
+        self.w.engine.setCurrentIndex(self.w.engine.findData('smart'))
+        self.assertEqual(self.w.selection()['voice'], 'Kore')
+        self.assertEqual(self.w.selection()['engine'], 'smart')
+        self.w.subtitles.click()
+        self.assertFalse(self.w.voice.isVisible())
+        self.w.duplex.click()
+        self.assertTrue(self.w.voice.isVisible())
+        # Instant bilingual toggle switches UI to English and persists across reload.
+        self.w.lang_btn.click()
+        self.assertEqual(self.w.lang, 'en')
+        self.assertEqual(self.w.duplex.text(), 'Two-way')
+        self.assertEqual(self.w.primary.text(), 'Start Two-way')
+        # Reload in a fresh window and verify saved settings restore.
+        w2 = Window()
+        w2.setAttribute(Qt.WA_DontShowOnScreen)
+        self.addCleanup(w2.close)
+        ctl2 = main.Controller(w2, terms, self.settings_path)
+        self.addCleanup(ctl2.shutdown)
+        self.assertEqual(w2.voice.currentData(), 'Kore')
+        self.assertEqual(w2.engine.currentData(), 'smart')
+        self.assertEqual(w2.lang, 'en')
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows Credential Manager only')
     def test_first_key_is_private_and_refreshes_devices(self):
@@ -140,7 +180,9 @@ class WindowTests(unittest.TestCase):
         self.w.preflight.click()
         self.assertEqual(timer_states, [False])
         self.assertTrue(ctl.timer.isActive())
-        self.assertEqual(dialog.call_args.args[1], dict(meeting='42:111', mic=None, cable=None, duplex=False))
+        self.assertEqual(dialog.call_args.args[1], dict(meeting='42:111', mic=None, cable=None,
+                                                        voice='auto', engine='fast', context='',
+                                                        cloned_voice_id='', cloned_voice_name='', duplex=False))
         self.assertIsNone(ctl.worker)
         dialog.return_value.shutdown.assert_called_once()
 
@@ -248,9 +290,12 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(w.primary.isEnabled())
         w.meeting.setCurrentIndex(1)
         w.primary.click()
-        self.assertEqual(self.starts, [{"mic": None, "meeting": "42:222", "cable": None}])
+        self.assertEqual(self.starts, [{"mic": None, "meeting": "42:222", "cable": None,
+                                        "voice": "auto", "engine": "fast", "context": "",
+                                        "cloned_voice_id": "", "cloned_voice_name": ""}])
         w.set_state("live")
         self.assertFalse(w.mute.isVisible())
+        self.assertFalse(w.interrupt.isVisible())
 
     def test_duplex_and_mute(self):
         w = self.w
@@ -263,8 +308,15 @@ class WindowTests(unittest.TestCase):
         w.set_devices(dict(devices, cables=[("c", "CABLE Input")]))
         self.assertFalse(w.install.isVisible())
         w.primary.click()
-        self.assertEqual(self.starts, [{"mic": "0", "meeting": 0, "cable": "c"}])
+        self.assertEqual(self.starts, [{"mic": "0", "meeting": 0, "cable": "c",
+                                        "voice": "auto", "engine": "fast", "context": "",
+                                        "cloned_voice_id": "", "cloned_voice_name": ""}])
         w.set_state("live")
+        self.assertTrue(w.interrupt.isVisible())
+        interrupts = []
+        w.interrupt_requested.connect(lambda: interrupts.append(True))
+        w.interrupt.click()
+        self.assertEqual(interrupts, [True])
         w.mute.click()
         self.assertEqual(mutes, [True])
         w.set_state("live", "继续接收对方字幕")
@@ -390,7 +442,7 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(d.close)
         d.paste_rows('术语\t指定译法\nBlueport Labs\t星澜科技\n起订量\tMOQ\nGitHub')
         self.assertEqual(d.table.rowCount(), 3)
-        self.assertEqual(d.table.columnCount(), 3)
+        self.assertEqual(d.table.columnCount(), 4)
         self.assertEqual(d.table.item(2, 1).text(), 'GitHub')
         self.assertEqual(d.table.item(2, 2).text(), '')
         d.table.item(1, 0).setCheckState(Qt.Unchecked)
@@ -481,6 +533,36 @@ class WindowTests(unittest.TestCase):
         w.caption("me", "结束", "Done", True)
         self.assertIn("结束", doc.lastBlock().text())
         self.assertEqual(doc.blockCount(), doc.maximumBlockCount())
+
+    def test_mismatch_verification_highlights_caption_and_notice(self):
+        w = self.w
+        w.set_state("live")
+        w.caption("me", "我们的起订量是500件，不是5000件，单价12.5美元。", "Our MOQ is 5,000 units at 12.5 RMB.", True)
+        text = w.transcript.toPlainText()
+        self.assertIn("核对：", text)
+        self.assertIn("数字", text)
+        self.assertIn("币种", text)
+        self.assertIn("否定", text)
+        self.assertTrue(w.notice.isVisible())
+        self.assertIn("请核对", w.notice.text())
+
+    def test_context_and_cloned_voice_auto_smart_switch(self):
+        from duologue.prefs import Settings
+        w = self.w
+        emitted = []
+        w.settings_changed.connect(emitted.append)
+        w.apply_settings(Settings(
+            voice="auto", engine="fast", context="北美大客户报价谈判",
+            cloned_voice_id="voice_my999", cloned_voice_name="我的声线",
+        ))
+        self.assertEqual(w.context_input.text(), "北美大客户报价谈判")
+        idx = w.voice.findData("voice_my999")
+        self.assertEqual(idx, 1)
+        w.voice.setCurrentIndex(idx)
+        self.assertEqual(w.engine.currentData(), "smart")
+        self.assertTrue(emitted and emitted[-1].engine == "smart" and emitted[-1].voice == "voice_my999")
+        self.assertEqual(w.selection()["context"], "北美大客户报价谈判")
+        self.assertEqual(w.selection()["cloned_voice_id"], "voice_my999")
 
 
 if __name__ == "__main__":

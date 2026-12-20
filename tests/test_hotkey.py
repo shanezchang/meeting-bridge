@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 from shiboken6 import VoidPtr
 
 from duologue import hotkey
-from duologue.hotkey import MUTE_SHORTCUT, MuteHotkey
+from duologue.hotkey import INTERRUPT_SHORTCUT, InterruptHotkey, MUTE_SHORTCUT, MuteHotkey
 
 
 class _ShortcutTests(unittest.TestCase):
@@ -114,6 +114,27 @@ class WindowsTests(_ShortcutTests):
         self.assertEqual(self.api.UnregisterHotKey.call_count, 2)
         self.assertEqual(self.event(time=200), (False, 0))
 
+    def test_interrupt_hotkey_coexists_with_mute_hotkey(self):
+        self.assertEqual(INTERRUPT_SHORTCUT, 'Control+Option+X' if sys.platform == 'darwin' else 'Ctrl+Alt+X')
+        interrupt = InterruptHotkey(self.parent)
+        self.addCleanup(interrupt.unregister)
+        hits = []
+        interrupt.triggered.connect(lambda: hits.append(True))
+        self.assertTrue(self.shortcut.register())
+        self.assertTrue(interrupt.register())
+        mute_token = self.api.RegisterHotKey.call_args_list[0].args[1]
+        int_token = self.api.RegisterHotKey.call_args_list[1].args[1]
+        self.assertNotEqual(mute_token, int_token)
+        self.assertEqual(self.api.RegisterHotKey.call_args_list[1].args[3], ord('X'))
+        msg = wintypes.MSG(message=0x0312, wParam=int_token, lParam=(ord('X') << 16 | 0x0003), time=500)
+        int_filter = self.install.call_args_list[1].args[0]
+        mute_filter = self.install.call_args_list[0].args[0]
+        self.assertEqual(mute_filter.nativeEventFilter(QByteArray(b'windows_generic_MSG'), VoidPtr(ct.addressof(msg), 0, False)), (False, 0))
+        self.assertEqual(int_filter.nativeEventFilter(QByteArray(b'windows_generic_MSG'), VoidPtr(ct.addressof(msg), 0, False)), (True, 0))
+        self.app.processEvents()
+        self.assertEqual(hits, [True])
+        self.assertFalse(self.presses)
+
 
 def _write_handle(value):
     def write(*args):
@@ -207,6 +228,13 @@ class MacTests(_ShortcutTests):
         self.assertFalse(self.presses)
         self.assertEqual(self.api.UnregisterEventHotKey.call_count, 2)
         self.assertEqual(self.api.RemoveEventHandler.call_count, 2)
+
+    def test_mac_interrupt_hotkey_uses_x_keycode(self):
+        interrupt = InterruptHotkey(self.parent)
+        self.addCleanup(interrupt.unregister)
+        self.assertTrue(interrupt.register())
+        code, modifiers, _, _, _, _ = self.api.RegisterEventHotKey.call_args.args
+        self.assertEqual((code, modifiers), (0x07, 0x1800))
 
 
 if __name__ == '__main__':

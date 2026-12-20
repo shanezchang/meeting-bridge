@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Duologue — 中英会议同传桌面工具（macOS / Windows）</title>
-<meta name="description" content="Duologue 是一款本地运行的中英会议同传桌面工具：对方说英语，桌面实时显示简体中文字幕；你说普通话，英文译音经虚拟声卡进入会议。没有机器人加入，不保存录音。">
+<title>Duologue — 你说普通话，会议里响起你本人声线的流利英语</title>
+<meta name="description" content="本地桌面级中英会议同传（macOS / Windows）：会议里零机器人、零云端录音、15 秒永久克隆本人声线、0 毫秒数字/币种/否定防翻车核对。">
 <link rel="canonical" href="https://duologue-meeting.vercel.app/zh/">
 <link rel="alternate" hreflang="en" href="https://duologue-meeting.vercel.app/">
 <link rel="alternate" hreflang="zh-CN" href="https://duologue-meeting.vercel.app/zh/">
@@ -12,18 +12,18 @@
 <meta name="theme-color" content="#f4f6f7">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Duologue">
-<meta property="og:title" content="Duologue — 中英会议同传桌面工具">
-<meta property="og:description" content="对方说英语，桌面实时显示简体中文字幕；你说普通话，英文译音经虚拟声卡进入会议。本地运行，默认待机，会议里没有机器人。">
+<meta property="og:title" content="Duologue — 你说普通话，会议里响起你本人声线的流利英语">
+<meta property="og:description" content="支持 Zoom / Google Meet / Teams / 腾讯会议。零机器人入场、零云端录音、0 毫秒拦截 500/5,000 与币种翻译翻车，BYOK 自用约 ¥15/小时。">
 <meta property="og:url" content="https://duologue-meeting.vercel.app/zh/">
 <meta property="og:image" content="https://duologue-meeting.vercel.app/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Duologue — 中英会议同传桌面工具">
+<meta property="og:image:alt" content="Duologue — 本地零机器人中英会议同传">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Duologue — 中英会议同传桌面工具">
-<meta name="twitter:description" content="对方说英语，桌面实时显示简体中文字幕；你说普通话，英文译音经虚拟声卡进入会议。">
+<meta name="twitter:title" content="Duologue — 本地零机器人中英会议同传">
+<meta name="twitter:description" content="会议里没有机器人，用你自己的声线说英语，0 毫秒拦截报价数字和币种翻车。">
 <meta name="twitter:image" content="https://duologue-meeting.vercel.app/assets/og.png">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
@@ -32,7 +32,7 @@
 <link rel="preload" href="/assets/fonts/maple-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Duologue","url":"https://duologue-meeting.vercel.app/zh/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 14+ (Apple Silicon); Windows 11 (x64)","softwareVersion":"1.1.0","description":"本地运行的中英会议同传桌面工具：对方说英语，桌面实时显示简体中文字幕；你说普通话，英文译音经虚拟声卡进入会议。","isAccessibleForFree":true,"license":"https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE","downloadUrl":"https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0","author":{"@type":"Person","name":"Shane Chang","url":"https://github.com/shanezchang"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Duologue","url":"https://duologue-meeting.vercel.app/zh/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 14+ (Apple Silicon); Windows 11 (x64)","softwareVersion":"1.2.0","description":"本地零机器人中英会议同传桌面工具：15 秒本人声线克隆、本地频域降噪、0 毫秒数字币种否定核对与一键打断译音。","isAccessibleForFree":true,"license":"https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE","downloadUrl":"https://github.com/shanezchang/meeting-bridge/releases/latest","author":{"@type":"Person","name":"Shane Chang","url":"https://github.com/shanezchang"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 <script type="module" src="/assets/analytics.js"></script>
 </head>
@@ -45,8 +45,8 @@
       <span>Duologue</span>
     </a>
     <nav class="main" aria-label="主导航">
-      <a href="#how">工作原理</a>
-      <a href="#window">窗口</a>
+      <a href="#why">核心优势</a>
+      <a href="#window">功能细节</a>
       <a href="#download">下载</a>
       <a href="https://github.com/shanezchang/meeting-bridge" rel="noopener">GitHub</a>
     </nav>
@@ -59,8 +59,8 @@
     <div class="wrap">
       <div class="hero-grid">
         <div>
-          <h1>一场会议，两种语言同时进行。</h1>
-          <p class="lead">Duologue 是一款本地运行的中英会议同传桌面工具。对方说英语，你在桌面看简体字幕；你说普通话，英文译音经虚拟声卡进入会议——没有机器人加入，也不保存录音。</p>
+          <h1>你说普通话，会议里响起你本人声线的流利英语。</h1>
+          <p class="lead">本地桌面级中英会议同传，兼容 Zoom、Google Meet、Teams 与腾讯会议。会议室里零机器人不露馅、零云端录音留底，0 毫秒本地拦截 500/5,000、币种和否定词翻译翻车。</p>
           <div class="actions">
             <a class="button primary" href="#download">下载 Duologue</a>
             <a class="button ghost" href="https://github.com/shanezchang/meeting-bridge" rel="noopener">GitHub 源码</a>
@@ -68,86 +68,138 @@
           <ul class="specs" aria-label="平台与许可">
             <li>macOS 14+ · Apple Silicon</li>
             <li>Windows 11 · x64</li>
-            <li>MIT 开源</li>
+            <li>中英双语界面 · MIT 开源</li>
           </ul>
         </div>
         <div class="hero-visual">
-          <img class="shot" src="/assets/live.png" width="560" height="612" alt="Duologue 同传中的窗口：字幕区交替显示中文字幕与英文原文，状态栏显示同传中。">
-          <p class="shot-caption">同传中 · 离屏渲染 · 示例字幕（合成）</p>
+          <img class="shot" src="/assets/live-zh.png" width="560" height="616" alt="Duologue 同传中的窗口：实时高亮 500/5,000、币种与否定词核对提示，底部带悬浮字幕、打断译音和静音按钮。">
+          <p class="shot-caption">同传中 · 0 毫秒事实核对 + 一键打断译音（示例字幕）</p>
         </div>
       </div>
       <div class="hero-routes">
-        <p><b>对方 → 你</b> · 英语语音在窗口里变成简体中文字幕。</p>
-        <p><b>你 → 对方</b> · 你的普通话经虚拟音频线变成会议里的英文语音。</p>
+        <p><b>60 秒零驱动初体验</b> · 填入 Gemini 密钥，不装虚拟声卡就能先说 5 秒普通话、在耳机里听见自己的英文声音。</p>
+        <p><b>BYOK 自用成本透明</b> · 直连个人 Gemini 额度：双向约 $2.5/小时，只看字幕约 $0.35/小时，告别 $30–$100/月同传 SaaS。</p>
       </div>
     </div>
   </section>
 
-  <section id="how">
+  <section id="why">
     <div class="wrap">
       <div class="section-head">
-        <h2>工作原理</h2>
-        <p class="section-lead">两个独立的 Gemini Live Translate 会话运行在桌面上：一路听会议里的英语，另一路把你的普通话作为英文语音送回会议。</p>
+        <h2>为真实跨境谈单设计，不做玩具 Demo。</h2>
+        <p class="section-lead">商业翻译机器人最让人犹豫的三件事，在你的本地桌面一次解决。</p>
       </div>
-      <div class="routes">
-        <div class="route">
-          <span class="chip">对方 → 你</span>
-          <h3>你屏幕上的字幕</h3>
-          <ol class="flow">
-            <li><span class="step">01</span><strong>会议音频</strong><span>macOS 用 ScreenCaptureKit 按应用采集，Windows 用 WASAPI 按进程采集音频会话；不采集系统全局声音。</span></li>
-            <li><span class="step">02</span><strong>Gemini Live Translate</strong><span>英语 → 简体中文，独占一条会话，带实时转写和滑动上下文窗口。</span></li>
-            <li><span class="step">03</span><strong>字幕窗口</strong><span>可置顶的 Qt 窗口；文字可选，回看历史不会自动弹回底部，最多保留 200 条且只在内存里。</span></li>
-          </ol>
+      <div class="pillars">
+        <div class="pillar">
+          <span class="num">01 · 零机器人</span>
+          <h3>参会人列表里不出现尴尬 Bot</h3>
+          <p>直接走 macOS ScreenCaptureKit 与 Windows WASAPI 进程级回采，不需要向客户会议拉进第三方翻译账号。对方听见自然英语，你在自己屏幕私密看简体中文字幕。</p>
         </div>
-        <div class="route">
-          <span class="chip ink">你 → 对方</span>
-          <h3>会议里的英文</h3>
-          <ol class="flow">
-            <li><span class="step">01</span><strong>你的麦克风</strong><span>实体麦克风；macOS 走 CoreAudio AudioQueue，Windows 走 WASAPI。双向同传需要戴耳机。</span></li>
-            <li><span class="step">02</span><strong>Gemini Live Translate</strong><span>普通话 → 英文语音，第二条独立会话；转写仍显示简体中文。</span></li>
-            <li><span class="step">03</span><strong>虚拟音频线</strong><span>英文译音播放进 BlackHole 2ch（macOS）或 VB-CABLE（Windows），会议软件把它当作麦克风。</span></li>
-          </ol>
+        <div class="pillar">
+          <span class="num">02 · 本人声线</span>
+          <h3>实时声线复刻 + 15 秒永久克隆</h3>
+          <p>内置纯 Python 256 点 STFT 频域降噪，先滤掉风扇底噪和键盘敲击再送入 Gemini，让默认实时复刻更稳不漂移；也支持 15 秒录音通过 Google Voices API 永久锁定本人音色。对方插话时按 <code>Ctrl+Alt+X</code> 瞬间打断当前播报。</p>
+        </div>
+        <div class="pillar">
+          <span class="num">03 · 防翻车核对</span>
+          <h3>0 毫秒拦截数字、币种与否定词错误</h3>
+          <p>每条定稿字幕在本地 0 毫秒比对中英文数量级、货币、百分比与否定词，异常立刻标红提醒口头复核。搭配一行会前背景、跨方向共享对话记忆与 3 秒以上积压无变调 WSOLA 追赶。</p>
         </div>
       </div>
-      <p class="note">两个方向分别显示连接状态。英文译音重连时先暂停发言，恢复后重说遗漏的内容。按 Ctrl+Alt+M（Windows）或 Control+Option+M（Mac）可暂停或恢复本机译出，不影响对方字幕，也不控制会议软件静音。</p>
+
+      <div class="compare-wrap">
+        <table class="compare" aria-label="与商业会议机器人和人工口译对比">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th class="ours">Duologue（MIT 开源 · BYOK）</th>
+              <th>商业会议机器人 SaaS</th>
+              <th>人工同声传译</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>会议室出现 Bot</th>
+              <td class="ours">绝不出现，纯本地桌面音频通路</td>
+              <td>通常会在参会人列表显示 Bot</td>
+              <td>第三方人员进会</td>
+            </tr>
+            <tr>
+              <th>英文发言声线</th>
+              <td class="ours">实时复刻本人声线 / 15 秒永久克隆</td>
+              <td>通用机械音或固定公共音色</td>
+              <td>译员本人声音</td>
+            </tr>
+            <tr>
+              <th>报价数字/币种防错</th>
+              <td class="ours">0 毫秒本地自动核对高亮</td>
+              <td>无</td>
+              <td>依赖人工复述</td>
+            </tr>
+            <tr>
+              <th>对方突然插话</th>
+              <td class="ours">快捷键瞬间清空译音，不静音不断麦</td>
+              <td>旧译音继续盖过对方发言</td>
+              <td>自然停顿</td>
+            </tr>
+            <tr>
+              <th>使用成本</th>
+              <td class="ours">双向约 $2.5/小时 · 只看字幕约 $0.35/小时</td>
+              <td>$30–$100+/月且限制时长</td>
+              <td>$80–$200+/小时</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 
   <section id="window" class="band-surface">
     <div class="wrap">
       <div class="section-head">
-        <h2>窗口里有什么</h2>
-        <p class="section-lead">会前检查设备、验证 Gemini 连接。开会时可切换到置顶悬浮窗，只看最近三句译文，按 Esc 返回完整字幕。</p>
+        <h2>会前极简清爽，会中稳如手术刀。</h2>
+        <p class="section-lead">低频参数默认收起，界面一眼聚焦核心操作；顶部一键切换简体中文 / English 界面。</p>
       </div>
       <div class="window-grid">
         <dl class="features">
-          <div><dt>选择会议应用</dt><dd>手动选择正在播放会议音频的应用或进程。使用浏览器时，无法只采集某个标签页的声音。待机时每 3 秒自动刷新设备。</dd></div>
-          <div><dt>选择设备</dt><dd>双向同传时，系统默认播放设备和会议扬声器都选实体耳机。若其中一项切到虚拟线，请立即在会议软件里静音。即使停止同传，其他程序仍能通过虚拟线把声音送进会议。</dd></div>
-          <div><dt>个人术语库</dt><dd>最多保存 500 条、同时启用 100 条，用来固定人名和译法，例如 起订量 ↔ MOQ。启用的词会作为识别词表和翻译提示发给 Gemini；文件按当前系统用户加密保存（macOS 为 AES-256-CBC + HMAC-SHA256，Windows 为 DPAPI）。</dd></div>
-          <div><dt>密钥留在系统里</dt><dd>待机时点「设置密钥」，将 Gemini API 密钥保存到 Windows 凭据管理器或 Mac 登录钥匙串。两端都不会显示已保存的密钥。</dd></div>
-          <div><dt>会前检查与声线试听</dt><dd>可在本机检测 5 秒输入电平，也可只验证 Gemini 连接，不发送音频。想听自己说英文的效果？单独确认后说一句普通话，Gemini 会尝试即时复现你的声线。英文译音只在实体耳机中播放，不建立长期音色档案。</dd></div>
+          <div><dt>双引擎一键切换</dt><dd><strong>极速同传</strong>（Gemini 4 Live Translate，约 1.9 秒开口，默认实时复刻声线）适合高频连续对话；<strong>高精精译</strong>（Transcribe Live 1 → Gemini 3.5 Flash-Lite → 3.8 Flash-Lite TTS）自动去口癖纠错，并支持个人永久克隆声线。</dd></div>
+          <div><dt>场景分组术语库 + 跨平台加密同步</dt><dd>最多保存 500 条、启用 100 条术语（如 起订量 ↔ MOQ），按客户或业务分组一键全启全停；支持设口令导出加密 <code>.dlg</code> 文件，在 Windows 和 Mac 间安全合并。</dd></div>
+          <div><dt>60 秒引导与会前检查</dt><dd>首次打开不用折腾虚拟声卡，先在耳机里 5 秒实测自己说英语的效果；会前可本地测 5 秒输入电平，或单独校验 Gemini 连接。</dd></div>
+          <div><dt>通话期间路由守护</dt><dd>Windows 双向通话期间每 0.5 秒核查全部三种默认播放角色（静音时也继续），一旦切到 VB-CABLE 立即停止译音并提示在会议内静音。</dd></div>
         </dl>
         <figure class="window-figure">
-          <img src="/assets/idle.png" width="560" height="612" alt="Duologue 待机窗口：Duologue 品牌标记与名称、双向同传 / 只看字幕模式切换、会议应用、麦克风与虚拟线设备面板，以及开始按钮。" loading="lazy">
-          <figcaption>待机 · 离屏渲染 · 示例设备</figcaption>
+          <img src="/assets/idle-zh.png" width="560" height="616" alt="Duologue 简体中文待机窗口：清爽折叠后的设备面板、顶部中英切换按钮、术语库计数和开始同传按钮。" loading="lazy">
+          <figcaption>待机主界面 · 低频设置默认收起 · 顶部一键切中英文</figcaption>
         </figure>
       </div>
+
+      <div class="gallery-pair">
+        <figure>
+          <img src="/assets/voice-clone.png" width="580" height="640" alt="15 秒永久个人声线克隆向导：支持参考录音、Google 官方中英文授权句、耳机试听和一键云端删除。" loading="lazy">
+          <figcaption>15 秒个人声线克隆向导 · 仅内存暂存 · 随时一键云端删除</figcaption>
+        </figure>
+        <figure>
+          <img src="/assets/overlay.png" width="600" height="212" alt="深色悬浮字幕窗，置顶显示最近三句对方翻译，底部带英文原文、打断译音、静音与停止按钮。" loading="lazy">
+          <figcaption>深色悬浮字幕窗 · 贴近摄像头阅读 · Esc 返回主窗</figcaption>
+        </figure>
+      </div>
+
       <div class="boundary" aria-label="数据边界">
         <div>
           <h3>留在你的电脑上</h3>
           <ul>
-            <li><strong>采集的音频</strong> — 会话期间只存在有界内存队列里，不写磁盘。</li>
-            <li><strong>字幕</strong> — 只在窗口里保留最近 200 条，开始新会话或试听样本时清空。</li>
-            <li><strong>术语库文件</strong> — 按当前系统用户加密；密钥存在钥匙串。</li>
-            <li><strong>Gemini API 密钥</strong> — 只从登录钥匙串 / 凭据管理器读写。</li>
+            <li><strong>会议音频</strong> — 会话期间只进有界内存队列，绝不写盘保存录音。</li>
+            <li><strong>声线克隆原始录音</strong> — 仅存内存，提交或关闭向导后立即清零擦除。</li>
+            <li><strong>字幕与术语库</strong> — 字幕仅在窗口内存留最近 200 条；术语库按当前系统用户加密落盘。</li>
+            <li><strong>Gemini API 密钥</strong> — 只读写系统钥匙串 / Windows 凭据管理器，永不回显。</li>
           </ul>
         </div>
         <div>
-          <h3>发给 Gemini Live Translate</h3>
+          <h3>直连发送到 Google Gemini</h3>
           <ul>
-            <li><strong>选定的音频</strong> — 会话进行中，把所选应用的音频（双向模式下还有麦克风音频）以 24 kHz PCM 流式发送。</li>
-            <li><strong>启用的术语</strong> — 会话开始时发送启用的名称和指定译法，作为识别词表和翻译指令。</li>
-            <li><strong>可选声线试听</strong> — 单独确认后向 Gemini 发送约 5 秒本人语音，可能计费。试听不采集会议应用的声音，也不发送术语。</li>
+            <li><strong>实时音频</strong> — 仅在会话开始后，将所选应用（及双向模式下的麦克风）经 16 kHz 本地降噪后流式发送。</li>
+            <li><strong>启用的术语与背景</strong> — 仅将勾选的术语、译法与选填的一行会议背景作为会话提示发送。</li>
+            <li><strong>可选声线克隆</strong> — 仅在你完成两段录音并点击创建后上传校验；Google 仅在你的项目中保存声学特征（带 SynthID 水印），随时可一键删除。</li>
           </ul>
         </div>
       </div>
@@ -157,49 +209,49 @@
   <section id="download" class="band-dark">
     <div class="wrap">
       <div class="section-head">
-        <h2>下载 Duologue 1.1.0</h2>
-        <p class="section-lead">安装包由对应版本的源码构建。打开 DMG 或 ZIP 前，请对照发布页的 SHA256SUMS 核对文件的 SHA-256 校验值。</p>
+        <h2>下载 Duologue</h2>
+        <p class="section-lead">打开 DMG 或 ZIP 前，请对照发布页的 <code>SHA256SUMS</code> 核对文件校验值。「只看字幕」模式无需任何虚拟声卡。</p>
       </div>
       <div class="dl-grid">
         <div class="dl">
           <span class="platform">macOS · Apple Silicon</span>
           <h3>Duologue for Mac</h3>
-          <p>DMG 磁盘映像 · 36 MB<br>macOS 14 或更高 · arm64</p>
-          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.1.0/Duologue-arm64.dmg" rel="noopener">下载 DMG</a>
+          <p>DMG 磁盘映像 · macOS 14+ · arm64<br>Homebrew Cask 配方见 <code>packaging/homebrew/</code></p>
+          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/latest" rel="noopener">获取 macOS DMG</a>
         </div>
         <div class="dl">
-          <span class="platform">Windows · x64</span>
+          <span class="platform">Windows 11 · x64</span>
           <h3>Duologue for Windows</h3>
-          <p>便携 ZIP · 32 MB<br>Windows 11 · 解压后运行 Duologue.exe</p>
-          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.1.0/Duologue-Windows-x64.zip" rel="noopener">下载 ZIP</a>
+          <p>便携 ZIP · 解压运行 <code>Duologue.exe</code><br>WinGet 与安装程序脚本见 <code>packaging/</code></p>
+          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/latest" rel="noopener">获取 Windows ZIP</a>
         </div>
       </div>
-      <a class="text-link" href="https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0" rel="noopener">发布说明与 SHA256SUMS →</a>
+      <a class="text-link" href="https://github.com/shanezchang/meeting-bridge/releases" rel="noopener">全部版本、更新日志与 SHA256SUMS →</a>
       <div class="req-grid">
         <div>
           <h3>开始之前</h3>
           <ul class="req-list">
-            <li><strong>Gemini API 密钥</strong> — 需要能访问 <code>gemini-4-live-translate</code> 模型的密钥（Gemini Live API），费用由 Google 按你的账号计。</li>
-            <li><strong>虚拟音频设备</strong> — macOS 用 BlackHole 2ch，Windows 用 VB-CABLE；只在双向同传时需要。</li>
-            <li><strong>麦克风与耳机</strong> — 需要实体设备；同样只在双向同传时需要，只看字幕不需要驱动也不需要麦克风。</li>
+            <li><strong>Gemini API 密钥</strong> — 费用由 Google 按你的账号直计；15 秒永久声线克隆需 Paid Tier 1 及以上项目。</li>
+            <li><strong>虚拟音频设备（仅双向需要）</strong> — macOS 用 BlackHole 2ch，Windows 用 VB-CABLE。只看字幕和 5 秒声线试听均不需要安装。</li>
+            <li><strong>实体麦克风与耳机</strong> — 双向模式请保持系统默认播放和会议扬声器为实体耳机。</li>
           </ul>
         </div>
         <div class="caveats">
           <h3>安装前请读</h3>
           <ul>
-            <li><strong>macOS 签名：</strong>DMG 内的 Duologue.app 使用临时签名（ad hoc），未经 Apple 公证，Gatekeeper 可能阻止它运行。</li>
-            <li><strong>界面语言：</strong>应用窗口目前为中文；会议语言为普通话和英语。</li>
-            <li><strong>浏览器：</strong>开始前请关闭其他标签页或将它们静音，否则这些标签页的声音也可能发给 Gemini。</li>
-            <li><strong>默认待机：</strong>仅在你开始会话、主动检测电平或确认声线试听后采集。点停止或所选会议应用退出时，会议采集结束。</li>
+            <li><strong>macOS 签名：</strong><code>Duologue.app</code> 为临时签名（ad hoc），未经 Apple 公证，首次运行 Gatekeeper 可能提示拦截。</li>
+            <li><strong>界面语言：</strong>完整支持简体中文与英文界面（顶部一键切换），同传语言为普通话 ↔ 英语。</li>
+            <li><strong>浏览器：</strong>开始前请静音或关闭无关标签页，浏览器音频按应用/进程整体采集。</li>
+            <li><strong>默认待机：</strong>未点击开始、检测、试听或录音前绝不打开麦克风，也不联网。</li>
           </ul>
         </div>
       </div>
       <div class="source-box">
-        <div class="box-head"><span>从源码构建</span><a href="https://github.com/shanezchang/meeting-bridge#build" rel="noopener">README →</a></div>
+        <div class="box-head"><span>从源码构建（uv）</span><a href="https://github.com/shanezchang/meeting-bridge#install" rel="noopener">README →</a></div>
         <pre><code>git clone https://github.com/shanezchang/meeting-bridge
 cd meeting-bridge
 bash scripts/build-mac.command   # macOS → dist/macos-*/Duologue-arm64.dmg
-./scripts/build.ps1              # Windows → dist/*/Duologue/Duologue.exe</code></pre>
+./scripts/build.ps1 -Install     # Windows → dist/*/Duologue/Duologue.exe</code></pre>
       </div>
     </div>
   </section>
@@ -220,7 +272,7 @@ bash scripts/build-mac.command   # macOS → dist/macos-*/Duologue-arm64.dmg
         <a href="/" lang="en" hreflang="en">English</a>
       </nav>
     </div>
-    <p class="footer-note">Duologue 是本地运行的 macOS（Apple Silicon）与 Windows 中英会议同传桌面工具。没有机器人、不保存录音、没有自己的服务器。</p>
+    <p class="footer-note">Duologue 是本地运行的 macOS（Apple Silicon）与 Windows 中英会议同传桌面工具。零机器人、零录音、零第三方服务器。</p>
     <p class="footer-note">© 2026 Shane Chang · 网站源码在仓库的 <code>site/</code> 目录。</p>
   </div>
 </footer>

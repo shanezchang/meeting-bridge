@@ -26,6 +26,7 @@ void *MBStartHardware(const char *micUID, const char *outputUID, MBCancelled can
 // Nonzero only if this enqueue trimmed queued or incoming speech.
 int MBPlay(void *handle, const void *pcm, int length);
 void MBClear(void *handle);
+int MBQueuedBytes(void *handle);
 
 int MBTestCrypto(void);
 int MBHasKey(void);

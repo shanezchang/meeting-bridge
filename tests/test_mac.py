@@ -367,7 +367,9 @@ class MacWindowTests(unittest.TestCase):
         self.assertFalse(starts)
         w.primary.click()
         self.assertFalse(w.key_button.isVisible())
-        self.assertEqual(starts, [{'mic': 'm', 'cable': 'bh', 'meeting': '1:2:bundle'}])
+        self.assertEqual(starts, [{'mic': 'm', 'cable': 'bh', 'meeting': '1:2:bundle',
+                                   'voice': 'auto', 'engine': 'fast', 'context': '',
+                                   'cloned_voice_id': '', 'cloned_voice_name': ''}])
 
     def test_key_never_prefilled_or_shown_and_cancel_does_not_save(self):
         self.enterContext(patch.object(ui, 'MACOS', True))

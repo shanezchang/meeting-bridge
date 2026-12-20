@@ -176,13 +176,13 @@ static BOOL running(AudioQueueRef queue) {
 }
 
 // Audio Queue performs sample rate/channel conversion. Reserve the in-flight
-// 3 x 20 ms inside the four-second limit. Signed packed PCM is little-endian.
+// 3 x 20 ms inside the thirty-second limit. Signed packed PCM is little-endian.
 static const AudioStreamBasicDescription pcm24 = {
     .mSampleRate = 24000, .mFormatID = kAudioFormatLinearPCM,
     .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
     .mBytesPerPacket = 2, .mFramesPerPacket = 1, .mBytesPerFrame = 2, .mChannelsPerFrame = 1, .mBitsPerChannel = 16
 };
-enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Buffers * OutBytes };
+enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 30 * 24000 * 2 - Buffers * OutBytes };
 
 @interface MBHardware : MBSource
 - (NSString *)openMic:(NSString *)mic output:(NSString *)output cancelled:(MBCancelled)cancelled;
@@ -289,6 +289,12 @@ enum { Buffers = 3, OutBytes = 960, InBytes = 2400, MaxPlay = 4 * 24000 * 2 - Bu
     return !AudioQueueStart(_output, NULL) && boundTo(_output, _outUID);
 }
 
+- (int)queuedBytes {
+    @synchronized (self) {
+        return (_closed || !_play) ? 0 : (int)_play.length;
+    }
+}
+
 - (void)clear {
     @synchronized (self) {
         [_play setLength:0];
@@ -392,4 +398,8 @@ int MBPlay(void *handle, const void *pcm, int length) {
 
 void MBClear(void *handle) {
     @autoreleasepool { [(__bridge MBHardware *)handle clear]; }
+}
+
+int MBQueuedBytes(void *handle) {
+    @autoreleasepool { return [(__bridge MBHardware *)handle queuedBytes]; }
 }

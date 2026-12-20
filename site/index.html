@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Duologue — Mandarin–English meeting interpreter for macOS &amp; Windows</title>
-<meta name="description" content="Duologue is a local desktop interpreter for Mandarin–English meetings. Simplified Chinese subtitles for the other side's English, and English speech for your Mandarin through a virtual audio cable. No bot, no recording.">
+<title>Duologue — Speak Mandarin, your meeting hears English in your own voice</title>
+<meta name="description" content="Local Mandarin–English meeting interpreter for macOS and Windows. Zero meeting bots, zero cloud recordings, 15s personal voice cloning, and 0 ms number/currency/negation checks.">
 <link rel="canonical" href="https://duologue-meeting.vercel.app/">
 <link rel="alternate" hreflang="en" href="https://duologue-meeting.vercel.app/">
 <link rel="alternate" hreflang="zh-CN" href="https://duologue-meeting.vercel.app/zh/">
@@ -12,18 +12,18 @@
 <meta name="theme-color" content="#f4f6f7">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Duologue">
-<meta property="og:title" content="Duologue — Mandarin–English meeting interpreter">
-<meta property="og:description" content="Simplified Chinese subtitles for the other side's English; English speech for your Mandarin through a virtual audio cable. Local, idle by default, no bot in the call.">
+<meta property="og:title" content="Duologue — Speak Mandarin, your meeting hears English in your own voice">
+<meta property="og:description" content="Local desktop interpreter for Zoom, Meet, Teams &amp; Tencent Meeting. Zero bots, zero cloud recordings, 0 ms number/currency checks, BYOK ~$2.5/hr.">
 <meta property="og:url" content="https://duologue-meeting.vercel.app/">
 <meta property="og:image" content="https://duologue-meeting.vercel.app/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Duologue — Mandarin–English meeting interpreter">
+<meta property="og:image:alt" content="Duologue — Local Mandarin–English meeting interpreter">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="zh_CN">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Duologue — Mandarin–English meeting interpreter">
-<meta name="twitter:description" content="Simplified Chinese subtitles for the other side's English; English speech for your Mandarin through a virtual audio cable.">
+<meta name="twitter:title" content="Duologue — Local Mandarin–English meeting interpreter">
+<meta name="twitter:description" content="No bot joins your call. Speaks English in your own voice. Catches 500 vs 5,000 and currency flips in 0 ms.">
 <meta name="twitter:image" content="https://duologue-meeting.vercel.app/assets/og.png">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
@@ -32,7 +32,7 @@
 <link rel="preload" href="/assets/fonts/maple-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Duologue","url":"https://duologue-meeting.vercel.app/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 14+ (Apple Silicon); Windows 11 (x64)","softwareVersion":"1.1.0","description":"A local desktop interpreter for Mandarin–English meetings: Simplified Chinese subtitles for the other side's English, and English speech for your Mandarin through a virtual audio cable.","isAccessibleForFree":true,"license":"https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE","downloadUrl":"https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0","author":{"@type":"Person","name":"Shane Chang","url":"https://github.com/shanezchang"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Duologue","url":"https://duologue-meeting.vercel.app/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 14+ (Apple Silicon); Windows 11 (x64)","softwareVersion":"1.2.0","description":"Local desktop Mandarin-English meeting interpreter with zero bots, 15s personal voice cloning, local STFT denoiser, and 0 ms number/currency/negation verification.","isAccessibleForFree":true,"license":"https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE","downloadUrl":"https://github.com/shanezchang/meeting-bridge/releases/latest","author":{"@type":"Person","name":"Shane Chang","url":"https://github.com/shanezchang"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 <script type="module" src="/assets/analytics.js"></script>
 </head>
@@ -45,8 +45,8 @@
       <span>Duologue</span>
     </a>
     <nav class="main" aria-label="Main navigation">
-      <a href="#how">How it works</a>
-      <a href="#window">In the window</a>
+      <a href="#why">Why Duologue</a>
+      <a href="#window">Inside the app</a>
       <a href="#download">Download</a>
       <a href="https://github.com/shanezchang/meeting-bridge" rel="noopener">GitHub</a>
     </nav>
@@ -59,8 +59,8 @@
     <div class="wrap">
       <div class="hero-grid">
         <div>
-          <h1>Your meeting, in two languages at once.</h1>
-          <p class="lead">Duologue is a local desktop interpreter for Mandarin–English meetings. Read Simplified Chinese subtitles for the other side's English, and let your Mandarin reach the call as English speech — no bot joins, no recording is saved.</p>
+          <h1>Speak Mandarin. Your meeting hears English in your own voice.</h1>
+          <p class="lead">A local desktop interpreter for Zoom, Google Meet, Teams &amp; Tencent Meeting. No awkward bot joins your client call, no recordings leave your machine, and a 0 ms local guard catches 500 vs 5,000 or currency flips before deals go sideways.</p>
           <div class="actions">
             <a class="button primary" href="#download">Download Duologue</a>
             <a class="button ghost" href="https://github.com/shanezchang/meeting-bridge" rel="noopener">Source on GitHub</a>
@@ -68,86 +68,138 @@
           <ul class="specs" aria-label="Platforms and license">
             <li>macOS 14+ · Apple Silicon</li>
             <li>Windows 11 · x64</li>
-            <li>MIT licensed</li>
+            <li>EN / 中文 UI · MIT open source</li>
           </ul>
         </div>
         <div class="hero-visual">
-          <img class="shot" src="/assets/live.png" width="560" height="612" alt="Duologue's window during a live session: Chinese subtitles and English originals alternate in the transcript, with a status line showing the live interpreting state.">
-          <p class="shot-caption">Live session · offscreen render · synthetic captions</p>
+          <img class="shot" src="/assets/live.png" width="560" height="616" alt="Duologue live session catching a 500 vs 5,000, USD vs RMB, and negation mismatch inline in 0 ms, with Overlay, Interrupt, and Mute Out controls.">
+          <p class="shot-caption">Live session · 0 ms fact guard + one-key interrupt (synthetic captions)</p>
         </div>
       </div>
       <div class="hero-routes">
-        <p><b>Them → you</b> · English speech becomes Simplified Chinese subtitles in the window.</p>
-        <p><b>You → them</b> · Your Mandarin becomes English speech through a virtual audio cable.</p>
+        <p><b>60-second zero-cable try</b> · Paste your Gemini key and speak 5s of Mandarin to hear English in headphones — no virtual driver needed first.</p>
+        <p><b>Bring your own key</b> · Pay Google directly: ~$2.50/hr two-way, ~$0.35/hr subtitles-only. No $30–$100/mo bot subscription.</p>
       </div>
     </div>
   </section>
 
-  <section id="how">
+  <section id="why">
     <div class="wrap">
       <div class="section-head">
-        <h2>How it works</h2>
-        <p class="section-lead">Two independent Gemini Live Translate sessions sit on your desktop. One reads the meeting's English; the other carries your Mandarin back as English speech.</p>
+        <h2>Built for real cross-border deals, not toy demos.</h2>
+        <p class="section-lead">Three things commercial meeting bots still get wrong — solved locally on your desktop.</p>
       </div>
-      <div class="routes">
-        <div class="route">
-          <span class="chip">Them → you</span>
-          <h3>Subtitles on your screen</h3>
-          <ol class="flow">
-            <li><span class="step">01</span><strong>Meeting audio</strong><span>Per-application capture with ScreenCaptureKit on macOS; per-process audio session with WASAPI on Windows. Never system loopback.</span></li>
-            <li><span class="step">02</span><strong>Gemini Live Translate</strong><span>English → Simplified Chinese on one dedicated session, with live transcription and a sliding context window.</span></li>
-            <li><span class="step">03</span><strong>Caption window</strong><span>An always-on-top Qt window; selectable text, scroll-back without snapping to the bottom, last 200 lines kept in memory only.</span></li>
-          </ol>
+      <div class="pillars">
+        <div class="pillar">
+          <span class="num">01 · ZERO BOT</span>
+          <h3>Nothing joins your participant list</h3>
+          <p>Runs locally via ScreenCaptureKit (macOS) and WASAPI process loopback (Windows). Your client hears clean English speech through a virtual microphone while you read Simplified Chinese captions privately.</p>
         </div>
-        <div class="route">
-          <span class="chip ink">You → them</span>
-          <h3>English in the meeting</h3>
-          <ol class="flow">
-            <li><span class="step">01</span><strong>Your microphone</strong><span>A physical microphone, captured by CoreAudio AudioQueue on macOS or WASAPI on Windows. Two-way mode requires headphones.</span></li>
-            <li><span class="step">02</span><strong>Gemini Live Translate</strong><span>Mandarin → English speech on a second dedicated session; the transcript stays in Simplified Chinese.</span></li>
-            <li><span class="step">03</span><strong>Virtual audio cable</strong><span>English translation is played into BlackHole 2ch (macOS) or VB-CABLE (Windows), which the meeting app uses as its microphone.</span></li>
-          </ol>
+        <div class="pillar">
+          <span class="num">02 · YOUR VOICE</span>
+          <h3>Live timbre cloning + 15s permanent clone</h3>
+          <p>A built-in 256-point STFT denoiser strips room hiss and keyboard clicks before speech hits Gemini, stabilizing live voice mirroring — or lock your exact timbre permanently in 15 seconds via Google Voices API. Hit <code>Ctrl+Alt+X</code> to stop speaking the instant someone interrupts.</p>
+        </div>
+        <div class="pillar">
+          <span class="num">03 · FACT GUARD</span>
+          <h3>0 ms number, currency &amp; negation guard</h3>
+          <p>Every finalized line is checked locally in zero milliseconds against quantities, currencies, percentages, and negations. Paired with one-line meeting context, shared cross-speaker memory, and pitch-preserving WSOLA catch-up when long turns queue up.</p>
         </div>
       </div>
-      <p class="note">Each direction shows its own connection status. If outgoing speech reconnects, pause and repeat anything missed. Ctrl+Alt+M on Windows or Control+Option+M on Mac pauses your outgoing interpretation without stopping incoming captions. It does not mute the meeting app.</p>
+
+      <div class="compare-wrap">
+        <table class="compare" aria-label="Comparison with commercial meeting bots and human interpreters">
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th class="ours">Duologue (MIT · BYOK)</th>
+              <th>Meeting Bot SaaS</th>
+              <th>Human Interpreter</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Bot joins call</th>
+              <td class="ours">Never — local OS audio only</td>
+              <td>Visible bot in call roster</td>
+              <td>Third person joins call</td>
+            </tr>
+            <tr>
+              <th>Voice identity</th>
+              <td class="ours">Live auto-clone or 15s personal clone</td>
+              <td>Generic synthetic voice</td>
+              <td>Interpreter's voice</td>
+            </tr>
+            <tr>
+              <th>Quote &amp; negation safety</th>
+              <td class="ours">0 ms local mismatch badge</td>
+              <td>None</td>
+              <td>Human verification</td>
+            </tr>
+            <tr>
+              <th>Mid-sentence interrupt</th>
+              <td class="ours">Instant flush hotkey (stays unmuted)</td>
+              <td>Talks over the other party</td>
+              <td>Stops naturally</td>
+            </tr>
+            <tr>
+              <th>Typical cost</th>
+              <td class="ours">~$2.50/hr two-way · ~$0.35/hr subtitles</td>
+              <td>$30–$100+/mo + minute caps</td>
+              <td>$80–$200+/hr</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 
   <section id="window" class="band-surface">
     <div class="wrap">
       <div class="section-head">
-        <h2>Inside the window</h2>
-        <p class="section-lead">Check your inputs and Gemini connection before a call. Switch to a floating window for the last three translations, or press Esc to return to the full transcript.</p>
+        <h2>Calm before the call. Sharp while you speak.</h2>
+        <p class="section-lead">Low-frequency tuning stays collapsed until you need it. Switch the entire window between English and Chinese in one click.</p>
       </div>
       <div class="window-grid">
         <dl class="features">
-          <div><dt>Choose the meeting app</dt><dd>Pick the app or process playing the meeting audio. Browser capture isn’t limited to one tab. Devices refresh every three seconds while idle.</dd></div>
-          <div><dt>Pick your devices</dt><dd>For two-way calls, set both the system default output and the meeting speaker to physical headphones. If either switches to the virtual cable, mute yourself in the meeting app immediately. Even after you stop Duologue, other apps can still send audio into the meeting through the cable.</dd></div>
-          <div><dt>A personal glossary</dt><dd>Up to 500 entries, 100 active at once, for names and fixed translations such as 起订量 ↔ MOQ. Active terms go to Gemini as transcription vocabulary and translation hints; the file is encrypted at rest (AES-256-CBC + HMAC-SHA256 on macOS, DPAPI on Windows).</dd></div>
-          <div><dt>Keys stay in the OS store</dt><dd>Click 设置密钥 (Set key) while idle. Duologue saves your Gemini API key in Windows Credential Manager or the macOS login Keychain and never displays the saved value.</dd></div>
-          <div><dt>Preflight and voice preview</dt><dd>Check local input levels for five seconds, or verify Gemini without sending audio. For an English preview, confirm separately and speak Mandarin. Gemini mirrors your voice as you speak; the result plays only in headphones. No permanent voice profile is created.</dd></div>
+          <div><dt>Two outgoing engines, one click</dt><dd><strong>Fast S2S</strong> (~1.9s TTFA via Gemini 4 Live Translate) for rapid back-and-forth with live voice mirroring, or <strong>High-Precision</strong> (Transcribe Live 1 → Gemini 3.5 Flash-Lite → 3.8 Flash-Lite TTS) for exact terms, filler removal, and your cloned voice.</dd></div>
+          <div><dt>Scene-grouped encrypted glossary</dt><dd>Save up to 500 terms (100 active) grouped by client or topic (e.g. 起订量 ↔ MOQ). Toggle whole groups at once, and sync between Windows and macOS using passphrase-encrypted <code>.dlg</code> bundles.</dd></div>
+          <div><dt>60-second Quick Start &amp; preflight</dt><dd>Test your own English voice in headphones before installing any virtual cable. Before live calls, check local mic/app meters and verify Gemini connectivity without sending private audio.</dd></div>
+          <div><dt>Active routing protection</dt><dd>Windows checks all three default playback roles every 0.5s during two-way calls (even while muted) and stops playback if output switches to VB-CABLE, alerting you to mute in the meeting app.</dd></div>
         </dl>
         <figure class="window-figure">
-          <img src="/assets/idle.png" width="560" height="612" alt="Duologue's idle window: the Duologue brand mark and name, a two-way / subtitles-only mode switch, a device panel with meeting app, microphone and virtual cable selectors, and a start button." loading="lazy">
-          <figcaption>Idle · offscreen render · sample devices shown</figcaption>
+          <img src="/assets/idle.png" width="560" height="616" alt="Duologue idle workbench in English showing Meeting, Mic, Cable selectors, collapsed Options summary strip, API Key, Glossary, and Start Two-way button." loading="lazy">
+          <figcaption>Idle workbench · collapsed tuning drawer · EN / 中文 toggle</figcaption>
         </figure>
       </div>
+
+      <div class="gallery-pair">
+        <figure>
+          <img src="/assets/voice-clone.png" width="580" height="640" alt="15-second personal voice cloning wizard with Step 1 reference recording, Step 2 verbatim Google consent phrase, headphone preview, and cloud delete." loading="lazy">
+          <figcaption>15-second personal voice clone · RAM-only recording · 1-click cloud delete</figcaption>
+        </figure>
+        <figure>
+          <img src="/assets/overlay.png" width="600" height="212" alt="Dark floating caption overlay pinning the last three incoming translations with English toggle, Interrupt, Mute Out, and Stop buttons." loading="lazy">
+          <figcaption>Floating overlay · pins near your webcam · Esc returns to main window</figcaption>
+        </figure>
+      </div>
+
       <div class="boundary" aria-label="Data boundary">
         <div>
           <h3>Stays on your computer</h3>
           <ul>
-            <li><strong>Captured audio</strong> — held in a bounded in-memory queue during a session; never written to disk.</li>
-            <li><strong>Transcript</strong> — lives only in the window, last 200 blocks, cleared for a new session or sample preview.</li>
-            <li><strong>Glossary file</strong> — encrypted for your OS user; keys live in the keychain.</li>
-            <li><strong>Gemini API key</strong> — stored and read only from the login keychain / Credential Manager.</li>
+            <li><strong>Captured audio</strong> — bounded in-memory buffers only; never written to disk.</li>
+            <li><strong>Clone recordings</strong> — kept in RAM only and zeroed immediately after upload or close.</li>
+            <li><strong>Transcript &amp; glossary</strong> — last 200 blocks in memory only; glossary encrypted locally for your OS user.</li>
+            <li><strong>Gemini API key</strong> — read directly from macOS Keychain or Windows Credential Manager.</li>
           </ul>
         </div>
         <div>
-          <h3>Sent to Gemini Live Translate</h3>
+          <h3>Sent directly to Google Gemini</h3>
           <ul>
-            <li><strong>Selected audio</strong> — the chosen app's audio, and your microphone audio in two-way mode, streamed as 24 kHz PCM while a session is active.</li>
-            <li><strong>Active glossary terms</strong> — names and preferred translations, as transcription vocabulary and translation instructions, when a session starts.</li>
-            <li><strong>Optional preview</strong> — after confirmation, about five seconds of your own speech go to Gemini. No meeting audio or glossary is included in this check. Google may charge for usage.</li>
+            <li><strong>Live audio</strong> — selected meeting app audio (and physical mic in two-way mode) conditioned to 16 kHz PCM while a call is active.</li>
+            <li><strong>Active glossary &amp; context</strong> — enabled terms and optional one-line meeting background sent for recognition and translation accuracy.</li>
+            <li><strong>Optional voice clone</strong> — only when you record both sample &amp; consent and click Create; Google stores extracted voice features in your project (deletable anytime) and applies SynthID watermarking.</li>
           </ul>
         </div>
       </div>
@@ -157,49 +209,49 @@
   <section id="download" class="band-dark">
     <div class="wrap">
       <div class="section-head">
-        <h2>Download Duologue 1.1.0</h2>
-        <p class="section-lead">Built from the tagged source. Before opening the DMG or ZIP, compare its SHA-256 with the value in SHA256SUMS on the release page.</p>
+        <h2>Download Duologue</h2>
+        <p class="section-lead">Verify every DMG or ZIP against <code>SHA256SUMS</code> on GitHub Releases before running. Subtitles-only mode needs zero audio drivers.</p>
       </div>
       <div class="dl-grid">
         <div class="dl">
           <span class="platform">macOS · Apple Silicon</span>
           <h3>Duologue for Mac</h3>
-          <p>DMG disk image · 36 MB<br>macOS 14 or later · arm64</p>
-          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.1.0/Duologue-arm64.dmg" rel="noopener">Download DMG</a>
+          <p>DMG disk image · macOS 14+ · arm64<br>Homebrew Cask template in <code>packaging/homebrew/</code></p>
+          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/latest" rel="noopener">Get macOS DMG</a>
         </div>
         <div class="dl">
-          <span class="platform">Windows · x64</span>
+          <span class="platform">Windows 11 · x64</span>
           <h3>Duologue for Windows</h3>
-          <p>Portable ZIP · 32 MB<br>Windows 11 · unzip and run Duologue.exe</p>
-          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/download/v1.1.0/Duologue-Windows-x64.zip" rel="noopener">Download ZIP</a>
+          <p>Portable ZIP · unzip and run <code>Duologue.exe</code><br>WinGet &amp; Inno Setup recipes in <code>packaging/</code></p>
+          <a class="button" href="https://github.com/shanezchang/meeting-bridge/releases/latest" rel="noopener">Get Windows ZIP</a>
         </div>
       </div>
-      <a class="text-link" href="https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0" rel="noopener">Release notes and SHA256SUMS →</a>
+      <a class="text-link" href="https://github.com/shanezchang/meeting-bridge/releases" rel="noopener">All releases, changelogs &amp; SHA256SUMS →</a>
       <div class="req-grid">
         <div>
           <h3>Before you start</h3>
           <ul class="req-list">
-            <li><strong>Gemini API key</strong> — with access to <code>gemini-4-live-translate</code> (Gemini Live API); usage is billed by Google on your account.</li>
-            <li><strong>Virtual audio device</strong> — BlackHole 2ch on macOS, VB-CABLE on Windows; needed only for two-way interpretation.</li>
-            <li><strong>Microphone and headphones</strong> — physical devices, also only for two-way mode. Subtitles-only needs neither driver nor microphone.</li>
+            <li><strong>Gemini API key</strong> — Paid Tier 1+ recommended for 15s personal voice cloning; billed directly on your Google account.</li>
+            <li><strong>Virtual cable (two-way only)</strong> — BlackHole 2ch on macOS or VB-CABLE on Windows. Not required for Subtitles mode or the 5s voice try.</li>
+            <li><strong>Headphones &amp; mic</strong> — Use physical headphones for meeting speaker and OS default output during two-way calls.</li>
           </ul>
         </div>
         <div class="caveats">
           <h3>Read before installing</h3>
           <ul>
-            <li><strong>macOS signing:</strong> Duologue.app inside the DMG is signed ad hoc and has not been notarized by Apple. Gatekeeper may block it.</li>
-            <li><strong>Interface language:</strong> the app window is in Chinese; the meeting languages are Mandarin and English.</li>
-            <li><strong>Browsers:</strong> close or mute other tabs before starting. Their audio may also be sent to Gemini.</li>
-            <li><strong>Starts idle:</strong> capture begins only when you start a session, run a local input check or confirm a voice preview. Stopping a session or closing the selected app ends meeting capture.</li>
+            <li><strong>macOS signing:</strong> <code>Duologue.app</code> is ad-hoc signed, not Apple notarized; Gatekeeper may prompt on first launch.</li>
+            <li><strong>Interface language:</strong> Full English and Simplified Chinese UI (switch anytime in the top bar); interprets Mandarin ↔ English.</li>
+            <li><strong>Browsers:</strong> Capture scopes to the whole browser app/process; mute or close unrelated tabs before starting.</li>
+            <li><strong>Starts idle:</strong> Never captures audio until you explicitly start a call, input check, preview, or voice clone.</li>
           </ul>
         </div>
       </div>
       <div class="source-box">
-        <div class="box-head"><span>Build from source</span><a href="https://github.com/shanezchang/meeting-bridge#build" rel="noopener">README →</a></div>
+        <div class="box-head"><span>Build from source (uv)</span><a href="https://github.com/shanezchang/meeting-bridge#install" rel="noopener">README →</a></div>
         <pre><code>git clone https://github.com/shanezchang/meeting-bridge
 cd meeting-bridge
 bash scripts/build-mac.command   # macOS → dist/macos-*/Duologue-arm64.dmg
-./scripts/build.ps1              # Windows → dist/*/Duologue/Duologue.exe</code></pre>
+./scripts/build.ps1 -Install     # Windows → dist/*/Duologue/Duologue.exe</code></pre>
       </div>
     </div>
   </section>
@@ -220,8 +272,8 @@ bash scripts/build-mac.command   # macOS → dist/macos-*/Duologue-arm64.dmg
         <a href="/zh/" lang="zh-CN" hreflang="zh-CN">中文</a>
       </nav>
     </div>
-    <p class="footer-note">Duologue is a local desktop interpreter for Mandarin–English meetings on macOS (Apple Silicon) and Windows. No bot, no recording, no server of its own.</p>
-    <p class="footer-note">© 2026 Shane Chang · Website source is in the repository under <code>site/</code>.</p>
+    <p class="footer-note">Duologue is a local Mandarin–English desktop meeting interpreter for macOS (Apple Silicon) and Windows. Zero bots, zero recordings, zero vendor servers.</p>
+    <p class="footer-note">© 2026 Shane Chang · Website source lives in <code>site/</code>.</p>
   </div>
 </footer>
 </body>

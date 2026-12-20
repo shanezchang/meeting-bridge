@@ -24,7 +24,7 @@ import win32process
 
 _RATE = 24_000
 _CHUNK = _RATE * 2 // 20  # 50 ms, mono int16
-_MAX_PLAY = _RATE * 2 * 4  # at most four seconds of translated speech
+_MAX_PLAY = _RATE * 2 * 30  # up to 30 seconds of queued translated speech for continuous long utterances
 
 # Core Audio COM ABI. Slots include IUnknown. Every owned interface enters the
 # audio thread's ExitStack, so partial initialization also unwinds in reverse.
@@ -719,6 +719,10 @@ class AudioIO:
             data = bytes(self._pcm[:nbytes])
             del self._pcm[:nbytes]
             return data
+
+    def queued_seconds(self) -> float:
+        with self._lock:
+            return len(self._pcm) / (_RATE * 2) if self._running and self._cable is not None else 0.0
 
     def clear(self):
         with self._lock:

@@ -6,8 +6,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
-_INCOMING = "对方英语 → 简体中文"
-_OUTGOING = "本机译出：中 → 英"
+from duologue.i18n import DEFAULT_LANG, route_label, tr
 _STYLE = """
 QWidget#overlay { background: %(canvas)s; }
 QLabel { color: %(secondary)s; font-size: 13px; }
@@ -43,18 +42,20 @@ def _label(text, name):
 class CaptionOverlay(QWidget):
     restore_requested = Signal()
     mute_requested = Signal()
+    interrupt_requested = Signal()
     stop_requested = Signal()
 
-    def __init__(self, colors, duplex):
+    def __init__(self, colors, duplex, lang: str = DEFAULT_LANG):
         # A normal, independent native window keeps title-bar dragging and edge resizing.
         super().__init__(None, Qt.Window | Qt.WindowStaysOnTopHint)
-        self.setWindowTitle("Duologue · 会议字幕")
+        self.lang = lang
+        self.setWindowTitle(tr("ov_title", lang))
         self.setObjectName("overlay")
         font = QFont(["PingFang SC", "Microsoft YaHei UI", "Source Han Sans CN", "Noto Sans SC", "Microsoft YaHei"])
         font.setPixelSize(14)
         self.setFont(font)
         self.setStyleSheet(_STYLE % colors)
-        self.resize(560, 208)
+        self.resize(600, 212)
         self._colors = colors
         self._lines = ()
 
@@ -62,8 +63,8 @@ class CaptionOverlay(QWidget):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
         status = QHBoxLayout()
-        self._incoming = _label(_INCOMING, "incoming")
-        self._outgoing = _label(_OUTGOING if duplex else "仅字幕 · 本机不译出", "outgoing")
+        self._incoming = _label(tr("ov_incoming", lang), "incoming")
+        self._outgoing = _label(tr("ov_outgoing" if duplex else "ov_subtitles_only", lang), "outgoing")
         status.addWidget(self._incoming)
         status.addStretch()
         status.addWidget(self._outgoing)
@@ -75,13 +76,13 @@ class CaptionOverlay(QWidget):
         layout.addWidget(self._warning)
 
         self._captions = QTextEdit()
-        self._captions.setAccessibleName("对方发言字幕")
+        self._captions.setAccessibleName(tr("ov_incoming", lang))
         self._captions.setReadOnly(True)
         self._captions.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         self._captions.setUndoRedoEnabled(False)  # Never retain previous drafts in the edit history.
         self._captions.setTabChangesFocus(True)
         self._captions.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
-        self._captions.setPlaceholderText("等待简体中文译文…")
+        self._captions.setPlaceholderText(tr("ov_placeholder", lang))
         self._captions.document().setDocumentMargin(8)
         layout.addWidget(self._captions, 1)
         self._formats = {}
@@ -99,37 +100,42 @@ class CaptionOverlay(QWidget):
         controls = QHBoxLayout()
         controls.setSpacing(8)
         layout.addLayout(controls)
-        restore = QPushButton("回主窗")
-        restore.setToolTip("返回主窗口，继续当前会话 (Esc)")
+        restore = QPushButton(tr("ov_restore", lang))
+        restore.setToolTip(tr("ov_restore_tip", lang))
         restore.clicked.connect(self.restore_requested)
         controls.addWidget(restore)
-        self._english = QPushButton("英文原文")
+        self._english = QPushButton(tr("ov_english", lang))
         self._english.setCheckable(True)
         self._english.toggled.connect(self._render)
         controls.addWidget(self._english)
-        pin = QPushButton("置顶")
+        pin = QPushButton(tr("btn_pin", lang))
         pin.setCheckable(True)
         pin.setChecked(True)
         pin.toggled.connect(self._pin)
         controls.addWidget(pin)
         controls.addStretch()
-        self._mute = QPushButton("静音本机译出") if duplex else None
+        self._interrupt = QPushButton(tr("btn_interrupt", lang)) if duplex else None
+        if self._interrupt is not None:
+            self._interrupt.clicked.connect(self.interrupt_requested)
+            controls.addWidget(self._interrupt)
+        self._mute = QPushButton(tr("btn_mute", lang)) if duplex else None
         if self._mute is not None:
             self._mute.clicked.connect(self.mute_requested)
             controls.addWidget(self._mute)
-        stop = QPushButton("停止")
+        stop = QPushButton(tr("btn_stop", lang))
         stop.setObjectName("stop")
         stop.clicked.connect(self.stop_requested)
         controls.addWidget(stop)
         restore.setFocus()
 
     def set_status(self, incoming: str, outgoing: str, muted: bool, warning: str = ""):
-        self._incoming.setText(f"{_INCOMING} · {incoming}")
+        L = self.lang
+        self._incoming.setText(f"{tr('ov_incoming', L)} · {route_label(incoming, L)}")
         if self._mute is not None:
-            state = "已静音" if muted else "未静音"
-            self._outgoing.setText(f"{_OUTGOING} · {outgoing} · {state}")
+            state = tr("ov_muted" if muted else "ov_unmuted", L)
+            self._outgoing.setText(f"{tr('ov_outgoing', L)} · {route_label(outgoing, L)} · {state}")
             self._outgoing.setStyleSheet(f'color: {self._colors["danger" if muted else "secondary"]};')
-            self._mute.setText("恢复本机译出" if muted else "静音本机译出")
+            self._mute.setText(tr("btn_unmute" if muted else "btn_mute", L))
         self._warning.setText(warning)
         self._warning.setVisible(bool(warning))
 

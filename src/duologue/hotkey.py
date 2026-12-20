@@ -1,4 +1,4 @@
-"""One system shortcut for Duologue's outgoing mute, owned by the Qt main thread."""
+"""System global shortcuts for Duologue's outgoing mute and instant interrupt, owned by the Qt main thread."""
 import ctypes as ct
 from ctypes import wintypes
 from itertools import count
@@ -8,23 +8,24 @@ from PySide6.QtCore import (QAbstractNativeEventFilter, QCoreApplication, QObjec
                             Qt, Signal, Slot)
 
 MUTE_SHORTCUT = 'Control+Option+M' if sys.platform == 'darwin' else 'Ctrl+Alt+M'
+INTERRUPT_SHORTCUT = 'Control+Option+X' if sys.platform == 'darwin' else 'Ctrl+Alt+X'
 _ids = count(0x444C)  # Fresh native IDs keep old messages out of the next call.
 
 
-class MuteHotkey(QObject):
-    """Register only during a live two-way call. Failure leaves the button available."""
+class _GlobalHotkey(QObject):
+    """Register only during a live two-way call. Failure leaves the window button available."""
     triggered = Signal()
     _pressed = Signal(int)
 
-    def __init__(self, parent=None):
+    def __init__(self, vk: int, mac_keycode: int, parent=None):
         super().__init__(parent)
         # Leave the native callback before entering UI code, and recheck ownership
         # in case the call ends while the press is in Qt's queue.
         self._pressed.connect(self._deliver, Qt.QueuedConnection)
         if sys.platform == 'win32':
-            driver = _WindowsHotkey(self._pressed.emit)
+            driver = _WindowsHotkey(self._pressed.emit, vk=vk)
         elif sys.platform == 'darwin':
-            driver = _MacHotkey(self._pressed.emit)
+            driver = _MacHotkey(self._pressed.emit, keycode=mac_keycode)
         else:
             driver = None
         self._driver = driver
@@ -43,7 +44,7 @@ class MuteHotkey(QObject):
     def unregister(self) -> None:
         if self._driver is not None and self._driver.token:
             if not QThread.isMainThread():
-                raise RuntimeError('Unregister the mute shortcut on the Qt main thread.')
+                raise RuntimeError('Unregister global shortcut on the Qt main thread.')
             self._driver.unregister()
 
     @Slot(int)
@@ -52,15 +53,30 @@ class MuteHotkey(QObject):
             self.triggered.emit()
 
 
+class MuteHotkey(_GlobalHotkey):
+    """Ctrl+Alt+M (Windows) / Control+Option+M (macOS) to toggle outgoing mute."""
+
+    def __init__(self, parent=None):
+        super().__init__(ord('M'), 0x2E, parent)
+
+
+class InterruptHotkey(_GlobalHotkey):
+    """Ctrl+Alt+X (Windows) / Control+Option+X (macOS) to immediately flush outgoing speech."""
+
+    def __init__(self, parent=None):
+        super().__init__(ord('X'), 0x07, parent)
+
+
 _WM_HOTKEY = 0x0312
 _CTRL_ALT = 0x0002 | 0x0001
 _MOD_NOREPEAT = 0x4000
 
 
 class _WindowsHotkey(QAbstractNativeEventFilter):
-    def __init__(self, press):
+    def __init__(self, press, *, vk: int = ord('M')):
         super().__init__()
         self.press = press
+        self.vk = vk
         self.token = 0
 
     def register(self):
@@ -70,7 +86,7 @@ class _WindowsHotkey(QAbstractNativeEventFilter):
         api.RegisterHotKey.restype = api.UnregisterHotKey.restype = wintypes.BOOL
         # NULL HWND binds to this thread, not to a window that Qt may recreate.
         token = next(_ids) % 0xBFFF + 1  # Application IDs are below 0xC000.
-        if not api.RegisterHotKey(None, token, _CTRL_ALT | _MOD_NOREPEAT, ord('M')):
+        if not api.RegisterHotKey(None, token, _CTRL_ALT | _MOD_NOREPEAT, self.vk):
             return False
         try:
             QCoreApplication.instance().installNativeEventFilter(self)
@@ -98,7 +114,7 @@ class _WindowsHotkey(QAbstractNativeEventFilter):
             return False, 0
         msg = wintypes.MSG.from_address(address)
         if (msg.message != _WM_HOTKEY or msg.hWnd or msg.wParam != self.token or
-                msg.lParam & ~_MOD_NOREPEAT != (ord('M') << 16 | _CTRL_ALT)):
+                msg.lParam & ~_MOD_NOREPEAT != (self.vk << 16 | _CTRL_ALT)):
             return False, 0
         if msg.time != self.last_time:
             self.last_time = msg.time
@@ -155,8 +171,9 @@ def _carbon():
 
 
 class _MacHotkey:
-    def __init__(self, press):
+    def __init__(self, press, *, keycode: int = 0x2E):
         self.press = press
+        self.keycode = keycode
         self.token = 0
 
     def register(self):
@@ -168,8 +185,8 @@ class _MacHotkey:
         identity = _HotKeyID(_SIGNATURE, token)
         key, handler = ct.c_void_p(), ct.c_void_p()
         events = (_EventType * 2)((_KEYBOARD, _PRESSED), (_KEYBOARD, _RELEASED))
-        # kVK_ANSI_M, controlKey | optionKey. No event taps or permission prompts.
-        if api.RegisterEventHotKey(0x2E, 0x1000 | 0x0800, identity, target, 0, ct.byref(key)) or not key:
+        # controlKey | optionKey. No event taps or permission prompts.
+        if api.RegisterEventHotKey(self.keycode, 0x1000 | 0x0800, identity, target, 0, ct.byref(key)) or not key:
             return False
         try:
             if api.InstallEventHandler(target, _carbon_event, 2, events, token, ct.byref(handler)) or not handler:

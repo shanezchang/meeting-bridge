@@ -1,138 +1,107 @@
 # Duologue
 
-Duologue is a local desktop meeting interpreter for Mandarin–English meetings on macOS (Apple Silicon) and Windows. It starts idle, never joins the meeting as a bot, and has no server of its own.
+**Speak Mandarin. Your meeting hears English in your own voice.**
 
-- **Subtitles** — the other side speaks English; you read Simplified Chinese subtitles in a small always-on-top window.
-- **Two-way interpretation** — you speak Mandarin; your voice is translated into English speech and routed into the meeting through a virtual audio cable (BlackHole 2ch on macOS, VB-CABLE on Windows), while the other side hears the translation.
+**Zero bots in the participant list. Zero cloud recordings. Catches 500 vs 5,000 and currency flips in 0 ms.**
 
-Website: [duologue-meeting.vercel.app](https://duologue-meeting.vercel.app/) · [中文](https://duologue-meeting.vercel.app/zh/)
+Duologue is a local, MIT-licensed desktop interpreter for Mandarin–English meetings on **macOS (Apple Silicon)** and **Windows 11 (x64)**. Works with Zoom, Google Meet, Microsoft Teams, Tencent Meeting, Lark/Feishu, or any browser call — without inviting a third-party bot or handing your calls to a SaaS server.
 
-A live session captures the selected meeting application (or browser) with ScreenCaptureKit on macOS or WASAPI process loopback on Windows. Only two-way interpretation uses a microphone. Preflight checks are separate and opt in. Duologue does not save recordings or require a Duologue account.
+Website: [duologue-meeting.vercel.app](https://duologue-meeting.vercel.app/) · [中文官网](https://duologue-meeting.vercel.app/zh/) · [Latest Release & SHA256SUMS](https://github.com/shanezchang/meeting-bridge/releases/latest)
+
+## Why Duologue instead of commercial meeting translation bots
+
+| | Duologue (MIT · BYOK) | Commercial Meeting Bot SaaS | Human Interpreter |
+|---|---|---|---|
+| **Meeting bot joins call?** | **Never** — runs locally via OS audio | Usually yes (visible in participant list) | Human joins call |
+| **Voice identity** | **Auto-clones your voice live** or **15s permanent clone** | Generic robotic or fixed synthetic voice | Interpreter's voice |
+| **Numbers / currency / negation guard** | **0 ms inline local check** (`⚠ Check: Numbers / Currency / Negation`) | None | Human recall |
+| **Interrupted mid-sentence?** | **`Ctrl+Alt+X` / `Control+Option+X` instant flush** (stays unmuted) | Keeps talking over the client | Stops naturally |
+| **Estimated cost (BYOK Gemini)** | **~$2.50/hr** two-way · **~$0.35/hr** subtitles-only | $30–$100+/month + usage caps | $80–$200+/hr |
+| **Recordings & transcripts** | **Never saved to disk**; encrypted local glossary | Stored on vendor cloud by default | Confidential NDA |
 
 ## Screenshots
 
-| Idle | Live |
+| Live session with 0 ms fact guard & interrupt | Calm idle workbench (EN / 中文 switchable) |
 | --- | --- |
-| ![Idle](docs/screenshots/idle.png) | ![Live](docs/screenshots/live.png) |
+| ![Live](docs/screenshots/live.png) | ![Idle](docs/screenshots/idle.png) |
 
-*Offscreen renders of the UI with sample device data and sample captions.*
+| 15-second personal voice cloning wizard | Dark floating overlay (last 3 captions) |
+| --- | --- |
+| ![Voice Clone](docs/screenshots/voice-clone.png) | ![Overlay](docs/screenshots/overlay.png) |
 
-[Download Duologue 1.1.0](https://github.com/shanezchang/meeting-bridge/releases/tag/v1.1.0) for Apple Silicon or Windows x64. The release page lists SHA-256 checksums for both downloads. See [preflight and voice preview](#preflight-and-voice-preview) and [in-meeting controls](#in-a-meeting).
+*Native renders with synthetic sample captions and devices. Supports instant **EN / 中文** interface switching in the top bar.*
 
-## Requirements
+## 60-Second Zero-Cable Try
 
-- macOS 14 or later on Apple Silicon, or Windows 11 (x64).
-- A Gemini API key with access to the `gemini-4-live-translate` model (Gemini Live API).
-- A physical microphone and headphones for two-way interpretation.
-- A virtual audio device for two-way interpretation:
-  - macOS: [BlackHole 2ch](https://existential.audio/blackhole/)
-  - Windows: [VB-CABLE](https://vb-audio.com/Cable/)
-- For building from source: `uv` (it installs the pinned Python 3.13.14 from `.python-version` and syncs `uv.lock`), and Xcode Command Line Tools on macOS.
+You do **not** need a virtual audio cable or a live meeting to test Duologue:
 
-## Build
+1. Download the [latest release](https://github.com/shanezchang/meeting-bridge/releases/latest) (verify `SHA256SUMS`) or build from source below.
+2. Open Duologue → click **Guide** (`引导`) → paste your [Google AI Studio Gemini API key](https://aistudio.google.com/apikey) (saved only to macOS Keychain or Windows Credential Manager).
+3. Put on headphones and click **Speak 5s Mandarin → Hear English**. You hear your own Mandarin translated into English within seconds — no virtual driver required.
+4. Ready for a call? Switch to **Subtitles** (`只看字幕`) for zero-driver English → Chinese live subtitles, or install BlackHole 2ch (macOS) / VB-CABLE (Windows) for full **Two-way** (`双向同传`) speech.
 
-### macOS (Apple Silicon)
+## Install
+
+### Option 1 — Prebuilt binaries (fastest)
+
+Download from [GitHub Releases](https://github.com/shanezchang/meeting-bridge/releases/latest) and verify `SHA256SUMS`:
+
+- **macOS (Apple Silicon, macOS 14+)**: `Duologue-arm64.dmg` (drag `Duologue.app` to Applications; ad-hoc signed, not Apple notarized).
+- **Windows 11 (x64)**: `Duologue-Windows-x64.zip` (unzip and run `Duologue.exe`; Windows Inno Setup recipe in `packaging/Duologue.iss`).
+
+Package manager templates ready for release taps are in `packaging/homebrew/duologue.rb` (Homebrew Cask) and `packaging/winget/` (WinGet).
+
+### Option 2 — Build from source (`uv`)
 
 ```sh
+git clone https://github.com/shanezchang/meeting-bridge
+cd meeting-bridge
+# macOS (Apple Silicon, Xcode Command Line Tools + uv)
 bash scripts/build-mac.command
+# Windows 11 (x64, PowerShell + uv)
+./scripts/build.ps1 -Install
 ```
 
-Runs the native unit tests, builds `libDuologue.dylib` (CoreAudio, ScreenCaptureKit, Keychain) and packages `Duologue.app` with PyInstaller. The script checks the app’s ad hoc signature, Info.plist and icon, runs the offline self-check and separately verifies `dist/macos-<stamp>/Duologue-arm64.dmg` with `hdiutil verify`.
-
-### Windows (x64)
-
-```powershell
-./scripts/build.ps1             # build only
-./scripts/build.ps1 -Install    # build and add a Desktop shortcut
-```
-
-Output: `dist/<stamp>/Duologue/Duologue.exe`. Building, local input checks and the synthetic sample need no Gemini API key. Live sessions, the optional connection check and the English voice preview require your own key.
-
-Both build scripts run `uv sync --locked --group build` first, so the environment comes from `pyproject.toml`, the pinned Python in `.python-version` and the committed `uv.lock`.
-
-### Tests
+Run the offline test suite (no mic, network, or paid API call required):
 
 ```sh
 uv sync --locked --group build
-uv run --locked --group build python -m unittest discover -v
+uv run --locked --group build python -m unittest discover -s tests -v
 ```
 
-Default tests use synthetic data and simulated Gemini connections, not a microphone or a paid API call. On macOS, run `scripts/build-mac.command` first to compile `build/macos/libDuologue.dylib` for native tests.
+## Core Capabilities (1.2.0)
 
-## Setup and use
+- **Two outgoing translation engines**:
+  - **Fast S2S (`极速同传`)**: Cleaned `gemini-4-live-translate` (~1.9s TTFA) with automatic real-time voice timbre mirroring or 8 locked preset voices.
+  - **High-Precision (`高精精译`)**: Dedicated `gemini-transcribe-live-1` (1,000-term custom vocabulary + interim streaming) → `gemini-3.5-flash-lite` (shared cross-leg dialogue memory, filler removal, inline self-correction) → `gemini-3.8-flash-lite-tts` streaming audio.
+- **Pure-Python Local Audio DSP (zero numpy/ONNX bloat)**: 24 kHz → 16 kHz anti-aliased decimation, 80 Hz high-pass filter, 256-point STFT Wiener spectral denoiser, multi-feature speech VAD that rejects keyboard/mouse clicks, speech-gated AGC, and pitch-preserving WSOLA tempo catch-up (`1.08x / 1.14x / 1.20x`) when outgoing audio queues past 3 seconds.
+- **15-Second Permanent Personal Voice Cloning**: Built-in wizard using Google's official Voices API (`POST /v1beta/voices`, `store=True`, Paid Tier 1+). Records reference speech + Google's verbatim consent phrase in RAM only (zeroed immediately on submit/close), previews in headphones, and supports 1-click cloud deletion (`DELETE /v1beta/voices/{id}`). Auto-selects High-Precision mode.
+- **0 ms Business-Critical Fact Verification**: Locally compares numbers/magnitudes (Arabic, Chinese numerals, English number words), currencies (`USD/CNY/EUR/GBP/HKD/JPY`), percentages, and strong negation polarity on every finalized caption, highlighting mismatches inline without delaying playback.
+- **Pre-meeting Context & Shared Cross-Leg Memory**: One-line meeting context plus chronological shared memory across both speakers keeps product names, prices, and pronouns consistent when answering the other party's questions.
+- **Instant Outgoing Interrupt & Global Shortcuts**:
+  - `Ctrl+Alt+M` (Windows) / `Control+Option+M` (macOS): toggle outgoing mute (never touches meeting app mic).
+  - `Ctrl+Alt+X` (Windows) / `Control+Option+X` (macOS): immediately flush queued & in-flight English speech when the other person interrupts, without muting or disconnecting.
+- **Scene-Grouped Glossary & Windows ↔ macOS Encrypted Sync**: Organize up to 500 terms (100 active) by meeting group, toggle whole groups in one click, and export/import passphrase-encrypted `.dlg` bundles (PBKDF2-HMAC-SHA256 + Encrypt-then-MAC) across Windows and Mac.
 
-1. While idle, click **设置密钥** (Set key) to save your Gemini API key in the macOS login Keychain or Windows Credential Manager. If you already have a saved key, Duologue reuses it without displaying it.
-2. Choose a mode:
-   - **只看字幕** (Subtitles only): capture the selected meeting application and show Chinese subtitles for English speech. No microphone, virtual cable, or BlackHole/VB-CABLE is required.
-   - **双向同传** (Two-way): choose a physical microphone and the virtual cable for English speech: `BlackHole 2ch` on Mac or `CABLE Input` on Windows.
-3. Choose the meeting application:
-   - macOS uses per-application ScreenCaptureKit capture. Grant **Screen & System Audio Recording** when prompted (restart the app after changing the setting), and **Microphone** for two-way mode.
-   - Windows enumerates per-process WASAPI sessions; select the meeting app that is actually playing audio.
-   - Browser capture isn’t limited to one tab. Close or mute other tabs first; their audio may also be sent to Gemini.
-4. For two-way calls, set the meeting **microphone** to `BlackHole 2ch` (Mac) or `CABLE Output` (Windows). Set both the system default output and the meeting **speaker** to physical headphones. Keep alerts off the virtual cable. For subtitles only, mute yourself in the meeting app.
-5. Click **开始同传** / **开始字幕**. Each direction has its own connection status. Audio and enabled glossary hints go to Google Gemini. A connected session is not proof that the other participant can hear the translation.
+## Audio Routing & Privacy Boundaries
 
-### Preflight and voice preview
+- **Two-way wiring**: Set the meeting app's **microphone** to `BlackHole 2ch` (macOS) or `CABLE Output` (Windows). Keep both the OS default output and meeting **speaker** on physical headphones. Windows monitors all 3 default playback roles every 0.5s during a call (even while muted) and stops Duologue if output switches to VB-CABLE.
+- **Browser capture**: macOS ScreenCaptureKit captures per app and Windows WASAPI captures per process tree — mute or close unrelated browser tabs so their audio is not sent to Gemini.
+- **Data boundaries**: No Duologue account or backend server. Audio is streamed directly to Google Gemini only during an active call or explicitly confirmed preview/clone step. No recordings are written to disk; captions stay in memory (last 200 blocks); API keys stay in OS Keychain / Credential Manager.
 
-Open **会前检查** (Preflight) while idle. Opening the panel does not capture audio or contact Google. Choose a check explicitly:
-
-- **本地检测 5 秒** — measure the selected inputs locally. No recording is saved, no audio is sent to the cable or network, and subtitles-only mode never opens the microphone.
-- **验证 Gemini** — check model setup without transmitting audio or glossary terms. This does not verify a remaining balance.
-- **试听我的英文声线** — in two-way mode, wear physical headphones and leave or mute the meeting first. After separate confirmation, speak Mandarin for five seconds. Only this microphone sample goes to Gemini; the English translation plays in headphones, not on the virtual cable. This may incur charges. Duologue uses the [model’s default instant voice replication](https://aistudio.google.com/docs/live-api/live-translate), not a persistent custom voice ID. Similarity varies. Use only your own voice.
-
-### In a meeting
-
-- **悬浮字幕** shows up to three recent incoming captions, with optional English originals. Drag or resize the window, or press Esc to return to the full transcript.
-- **Ctrl+Alt+M** (Windows) or **Control+Option+M** (Mac) toggles your outgoing interpretation while a two-way session is live. If another app owns the shortcut, use the mute button. It does **not** mute the meeting software.
-- If a direction reconnects, pause before speaking and repeat anything missed. Unsent audio is never replayed into a new connection. When supplied, resumption handles are used only in memory for the corresponding direction and are discarded on mute for outgoing audio.
-
-**If playback switches to the cable, mute yourself in the meeting app immediately.** Stopping Duologue cannot prevent other apps from sending audio directly into the meeting through the cable.
-
-On Windows, Duologue checks the default playback devices before starting two-way interpretation and periodically throughout the call, even while muted. If any default uses VB-CABLE or cannot be verified, Duologue blocks or stops interpretation and prompts you to mute in the meeting app.
-
-### Glossary
-
-The **术语库** (glossary) editor stores personal names, product names and preferred translations (for example `起订量 ↔ MOQ`). Up to 500 entries can be saved, up to 100 active at once (3000 characters total). Active entries are sent to Gemini with the session as transcription vocabulary and translation hints. The file is encrypted at rest: AES-256-CBC + HMAC-SHA256 with keys in the login Keychain on macOS, DPAPI on Windows.
-
-### Upgrading from 译声
-
-Quit the old app before opening the new one.
-
-- **Windows:** launch `Duologue.exe` instead of `Yisheng.exe`. On first launch, Duologue validates and copies the encrypted `%LOCALAPPDATA%\MeetingBridge\glossary.dat` only if `%LOCALAPPDATA%\Duologue\glossary.dat` does not exist. It leaves the original file intact and never overwrites an existing glossary.
-- **Mac:** open `Duologue.app`, not `译声.app`. They are separate bundles but use the same Keychain service (`dev.walle.yisheng`). macOS may ask you to authorize Keychain access, screen recording or microphone access again.
-
-## Privacy and security
-
-- No meeting bot, account or backend service; Duologue talks only to the Gemini Live API.
-- Starts idle. Capture begins only when you start a session, a local level check or a separately confirmed microphone preview. Meeting audio is restricted to the selected application or process tree, never expanded to system loopback.
-- API key and glossary keys are stored in the OS keychain/credential store; raw transport errors are never shown or saved, so URLs and keys cannot leak into the UI.
-- No audio is saved to disk. The optional voice preview buffers a single short clip in memory; live captions remain in memory (last 200 blocks) and are cleared on a new session or exit.
-- The glossary file is encrypted for the current OS user.
-
-## Project layout
+## Project Layout
 
 | Path | Purpose |
-| --- | --- |
-| `src/duologue/` | Python package — `main.py` entry point and controller, `ui.py` Qt Widgets window, `live.py` Gemini Live Translate sessions, `mac_audio.py` / `mac_native.py` / `audio.py` audio backends, `glossary.py` / `glossary_dialog.py` glossary |
-| `src/duologue/preflight.py`, `audition.py` | Local level checks, optional connection check and confirmed microphone preview |
-| `src/duologue/overlay.py`, `hotkey.py` | Floating captions and the in-call system mute shortcut |
-| `src/duologue/samples/` | Synthetic demo audio and sample transcript |
-| `native/macos/` | Objective-C bridge: ScreenCaptureKit capture, CoreAudio HAL/AudioQueue, Keychain, AES/HMAC envelope |
-| `packaging/Duologue.spec` | PyInstaller bundle definition for macOS and Windows |
-| `scripts/` | `build-mac.command`, `build.ps1`, `make-icons.py` |
-| `tests/` | unittest suite (UI, Gemini session logic, glossary, macOS and Windows audio) |
-| `assets/` | App icon sources and generated icns/ico/png |
-| `docs/` | `DESIGN.md`, `PRODUCT.md` and UI screenshots |
-| `site/` | English and Chinese project website (static, deployed on Vercel) |
-| `pyproject.toml`, `uv.lock`, `.python-version` | uv project metadata, lockfile and pinned Python version |
-
-## Known limitations
-
-- `Duologue.app` inside the DMG is signed ad hoc and has not been notarized by Apple. Gatekeeper may block it. Check the DMG’s SHA-256 separately against `SHA256SUMS` on the release page.
-- The interface copy is currently Chinese (the tool is built around Mandarin–English meetings).
-- Two-way interpretation depends on the meeting app accepting `BlackHole 2ch` / `CABLE Output` as its microphone.
-- Gemini Live Translate requires a funded API key; model availability may vary by region or account.
+|---|---|
+| `src/duologue/dsp.py` | Pure-Python STFT Wiener denoiser, multi-feature VAD, AGC, and pitch-preserving WSOLA tempo catch-up |
+| `src/duologue/live.py`, `http_stream.py` | Dual-engine Gemini streaming (`fast` S2S + `smart` cascade), cross-leg dialogue memory, Voices API REST client |
+| `src/duologue/verify.py` | Zero-latency local number, currency, percentage, and negation mismatch guard |
+| `src/duologue/voice_clone.py`, `onboarding.py` | 15s personal voice cloning wizard & 60-second zero-cable Quick Start |
+| `src/duologue/ui.py`, `overlay.py`, `i18n.py` | Bilingual (`EN / 中文`) Qt workbench, collapsible options drawer, floating overlay |
+| `src/duologue/glossary.py`, `glossary_dialog.py` | Scene-grouped local encrypted glossary + cross-platform `.dlg` encrypted sync |
+| `src/duologue/audio.py`, `mac_audio.py`, `native/macos/` | Windows WASAPI process-loopback & macOS ScreenCaptureKit / CoreAudio / Keychain bridge |
+| `packaging/`, `docs/LAUNCH_PLAYBOOK.md` | PyInstaller spec, Homebrew Cask, WinGet manifests, Inno Setup script & release checklist |
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT © 2026 Shane Chang. Issues, feedback, and PRs are welcome on [GitHub](https://github.com/shanezchang/meeting-bridge).

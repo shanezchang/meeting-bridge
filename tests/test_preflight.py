@@ -229,7 +229,8 @@ class PreflightTests(unittest.TestCase):
         d.listen.click()
         box = d.confirmation
         for phrase in ('退出会议', '静音', '本人', '5 秒', 'Google Gemini', '翻译', '可能计费', '实体耳机',
-                       '不采集对方', '不接入虚拟线', '不保存音频', '长期音色', '即时复现', '不保证精确还原'):
+                       '不采集对方', '不接入虚拟线', '不保存音频', '长期音色', '即时复现', '不保证精确还原',
+                       '男女声不会漂移'):
             self.assertIn(phrase, box.text())
         self.assertEqual(box.defaultButton().text(), '取消')
         self.assertFalse(d.probe.isEnabled())

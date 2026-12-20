@@ -19,7 +19,8 @@ def _lib():
         ('MBStartCapture', ptr, [number, string, _Cancelled, ptr, number]),
         ('MBStartHardware', ptr, [string, string, _Cancelled, ptr, number]),
         ('MBRead', number, [ptr, ptr, number, ptr, number]),
-        ('MBPlay', number, [ptr, ptr, number]), ('MBClear', None, [ptr]), ('MBStop', None, [ptr]),
+        ('MBPlay', number, [ptr, ptr, number]), ('MBClear', None, [ptr]), ('MBQueuedBytes', number, [ptr]),
+        ('MBStop', None, [ptr]),
         ('MBTestCrypto', number, []), ('MBHasKey', number, []),
         ('MBGetKey', ptr, []), ('MBSetKey', number, [string]),
         ('MBProtect', ptr, [ptr, number, ct.POINTER(number)]),
@@ -91,6 +92,10 @@ def play(handle, pcm):
 
 def clear(handle):
     _lib().MBClear(handle)
+
+
+def queued_bytes(handle):
+    return int(_lib().MBQueuedBytes(handle))
 
 
 def stop(handle):

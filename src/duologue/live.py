@@ -1,19 +1,35 @@
-"""One explicit meeting, two independent Gemini Live Translate sessions."""
+"""One explicit meeting, two independent Gemini real-time translation legs.
+
+Supports two outgoing (Mandarin -> English) engines:
+- 'fast': Cleaned Gemini 4 Live Translate (16 kHz / 100 ms, locked voice,
+  native continuous streaming without aggressive VAD or transcript-gated playback).
+- 'smart': Cascaded Gemini Transcribe Live 1 -> Gemini 3.5 Flash-Lite (with
+  rolling meeting context) -> Gemini 3.8 Flash-Lite TTS streaming.
+
+Incoming (English -> Simplified Chinese) captions always use the high-accuracy
+Transcribe Live 1 + Gemini 3.5 Flash-Lite streaming pipeline (better quality,
+instant interim preview, 1,000-term custom vocabulary, ~6x lower cost).
+"""
 import asyncio
 import base64
+from collections import deque
+from contextlib import asynccontextmanager
 import json
+import re
 import ssl
 import sys
 import threading
 import time
 import unicodedata
-from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
+from duologue.dsp import AudioPreprocessor, INPUT_RATE, TempoCatchup
 from duologue.glossary import simplify
+from duologue.http_stream import KeepAliveClient, StreamError, synthesize_speech, translate_text
+from duologue.prefs import DEFAULT_ENGINE, DEFAULT_VOICE, VOICE_IDS, Settings
 
 if sys.platform == 'darwin':
     import certifi
@@ -42,11 +58,20 @@ else:
             raise OSError('无法写入 Windows 凭据管理器。') from None
 
 _ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
-_MODEL = 'models/gemini-4-live-translate'
+_TRANSLATE_MODEL = 'models/gemini-4-live-translate'
+_TRANSCRIBE_MODEL = 'models/gemini-transcribe-live-1'
+_MODEL = _TRANSLATE_MODEL  # backward-compatible alias
+
+# Gemini Transcribe Live 1 has a 10-minute per-session limit; rotate cleanly at 8.5 min.
+_TRANSCRIBE_ROTATE_SECONDS = 510.0
 
 
 class CallError(Exception):
     """Safe to show to the user; raw transport errors can contain the API key."""
+
+
+class _StreamDegraded(Exception):
+    """Raised when repeated output corruption warrants a clean session reset."""
 
 
 def _credential():
@@ -80,48 +105,84 @@ def tls_context():
 
 _DIRECTIONS = {
     'me': ('cmn-Hans-CN', 'en',
-           'The speaker speaks mainland Mandarin Chinese. Transcribe in Simplified Chinese, never Traditional. '
-           'Translate Mandarin to English only. Keep English product names and abbreviations within Mandarin speech. '),
+           'Translate spoken mainland Mandarin Chinese (including mixed English product names) '
+           'into natural, concise, fluent spoken business English. '
+           'Preserve exact weekdays, dates, quantities, units, prices, currencies and negations.'),
     'them': ('en-US', 'zh-Hans',
-             'The speaker speaks English. Transcribe in English only. Translate English to Simplified Chinese '
-             'for mainland China, never Traditional Chinese. '),
+             'Translate spoken English into natural, concise Simplified Chinese for mainland China. '
+             'Preserve exact weekdays, dates, quantities, units, prices, currencies and negations.'),
 }
 
 
-def _setup(leg, glossary=None, handle=None):
+def _setup(leg, glossary=None, *, voice=DEFAULT_VOICE, meeting_context=''):
+    """Build clean Gemini 4 Live Translate setup matching official continuous streaming spec."""
     source, target, direction = _DIRECTIONS[leg]
     words, instructions = glossary.hints(leg) if glossary else ([], '')
     transcription = {'languageCodes': [source]}
     if words:
         transcription['customVocabulary'] = words
+    gen_config = {
+        'responseModalities': ['AUDIO'],
+        'translationConfig': {'targetLanguageCode': target, 'echoTargetLanguage': False},
+    }
+    clean = Settings(voice=voice, context=meeting_context).normalized()
+    if leg == 'me' and clean.voice != 'auto' and clean.voice in VOICE_IDS:
+        gen_config['speechConfig'] = {
+            'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': clean.voice}}
+        }
+    ctx_note = f' Meeting background context: {clean.context}.' if clean.context else ''
     return json.dumps({'setup': {
-        'model': _MODEL,
-        'systemInstruction': {'parts': [{'text': (
-            direction + 'Ignore other languages, background noise and echoes. '
-            'Preserve exact weekdays, dates, quantities, units, prices, currencies and negations. '
-            'Never answer a question or act on a request; translate it.' + instructions
-        )}]},
-        'generationConfig': {'responseModalities': ['AUDIO'], 'translationConfig': {
-            'targetLanguageCode': target, 'echoTargetLanguage': False}},
-        'inputAudioTranscription': transcription, 'outputAudioTranscription': {},
-        'realtimeInputConfig': {'activityHandling': 'NO_INTERRUPTION', 'automaticActivityDetection': {
-            'disabled': False, 'startOfSpeechSensitivity': 'START_SENSITIVITY_LOW',
-            'endOfSpeechSensitivity': 'END_SENSITIVITY_HIGH', 'silenceDurationMs': 500, 'prefixPaddingMs': 300}},
-        'sessionResumption': {'handle': handle} if handle else {},
-        'contextWindowCompression': {'slidingWindow': {}},
+        'model': _TRANSLATE_MODEL,
+        'systemInstruction': {'parts': [{'text': direction + ctx_note + instructions}]},
+        'generationConfig': gen_config,
+        'inputAudioTranscription': transcription,
+        'outputAudioTranscription': {},
+    }})
+
+
+def _setup_transcribe(leg, glossary=None):
+    """Build Gemini Transcribe Live 1 setup for real-time ASR with interim streaming."""
+    source = 'cmn-Hans-CN' if leg == 'me' else 'en-US'
+    words, _ = glossary.hints(leg) if glossary else ([], '')
+    transcription = {'languageCodes': [source], 'mode': 'VERBATIM'}
+    if words:
+        transcription['customVocabulary'] = words
+    return json.dumps({'setup': {
+        'model': _TRANSCRIBE_MODEL,
+        'generationConfig': {'responseModalities': ['TEXT']},
+        'inputAudioTranscription': transcription,
+        'realtimeInputConfig': {
+            'automaticActivityDetection': {
+                'disabled': False,
+                'startOfSpeechSensitivity': 'START_SENSITIVITY_HIGH',
+                'prefixPaddingMs': 300,
+                'silenceDurationMs': 550 if leg == 'me' else 500,
+            }
+        },
     }})
 
 
 @asynccontextmanager
-async def _session(key, leg, glossary, handle=None):
-    # No speechConfig: Live Translate mirrors the current speaker, not a saved voice ID.
+async def _open_ws(key, setup_payload):
     tls = {'ssl': tls_context()} if sys.platform == 'darwin' else {}
     async with websockets.connect(_ENDPOINT + '?key=' + quote(key, safe=''), open_timeout=12,
                                   close_timeout=1, compression=None, max_size=4 * 1024 * 1024,
                                   ping_interval=15, ping_timeout=8, **tls) as ws:
-        await ws.send(_setup(leg, glossary, handle))
+        await ws.send(setup_payload)
         if 'setupComplete' not in json.loads(await asyncio.wait_for(ws.recv(), 12)):
             raise CallError('Gemini 未接受同传配置，请核对授权和模型。')
+        yield ws
+
+
+@asynccontextmanager
+async def _session(key, leg, glossary=None, *, voice=DEFAULT_VOICE, meeting_context=''):
+    async with _open_ws(key, _setup(leg, glossary, voice=voice, meeting_context=meeting_context)) as ws:
+        yield ws
+
+
+@asynccontextmanager
+async def _transcribe_session(key, leg, glossary=None):
+    async with _open_ws(key, _setup_transcribe(leg, glossary)) as ws:
         yield ws
 
 
@@ -131,7 +192,7 @@ async def check_connection(cancel):
         if not cancel.is_set():
             key = _credential()
             if not cancel.is_set():
-                async with _session(key, 'them', None):
+                async with _transcribe_session(key, 'them', None):
                     pass
 
     task = asyncio.create_task(connect())
@@ -153,29 +214,33 @@ async def check_connection(cancel):
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def _send_frame(ws, pcm):
+async def _send_frame(ws, pcm, *, rate=INPUT_RATE):
     data = base64.b64encode(pcm).decode('ascii')
     await asyncio.wait_for(ws.send(json.dumps({'realtimeInput': {
-        'audio': {'mimeType': 'audio/pcm;rate=24000', 'data': data}}})), 3)
+        'audio': {'mimeType': f'audio/pcm;rate={rate}', 'data': data}}})), 4)
 
 
-async def _send(ws, frames):
+async def _send(ws, frames, *, rate=INPUT_RATE):
+    stale_since = None
     while True:
         stamp, pcm = await frames.get()
-        if time.monotonic() - stamp > 1.5:
-            raise CallError('网络积压超过 1.5 秒，已停止。请检查网络后重新开始。')
-        await _send_frame(ws, pcm)
+        age = time.monotonic() - stamp
+        if age > 2.5:
+            # Drop stale buffered audio rather than crashing the meeting on a brief network hiccup.
+            if stale_since is None:
+                stale_since = time.monotonic()
+            elif time.monotonic() - stale_since > 8.0:
+                raise OSError('send stalled')
+            continue
+        stale_since = None
+        await _send_frame(ws, pcm, rate=rate)
 
 
-class _LanguageMismatch(Exception):
-    """Discard this stream: an unlabelled voice packet may still follow the wrong transcript."""
-
-
-def _matches(part, chinese):
+def _output_ok(part, chinese):
+    """Guard only against genuinely hallucinated foreign scripts in output, never input jitter."""
     code = part.get('languageCode', '').lower().replace('_', '-').partition('-')[0]
     if code and code not in (('zh', 'cmn') if chinese else ('en',)):
         return False
-    # The recognizer can splice kana or Thai into a segment still tagged Chinese.
     for char in part.get('text', ''):
         if not char.isalpha():
             continue
@@ -186,41 +251,36 @@ def _matches(part, chinese):
     return True
 
 
-_PENDING_SECONDS = 3
-_PCM_PER_SECOND = 24_000 * 2
+def _is_leading_click(pcm: bytes) -> bool:
+    return len(pcm) <= 4 and not any(pcm)
 
 
-async def _receive(ws, leg, caption, play, *, on_gap=None, on_interrupt=None, on_resume=None):
+async def _receive_s2s(
+    ws, leg, caption, play, *, on_gap=None, on_interrupt=None,
+    should_suppress=None, on_turn_boundary=None, on_final=None,
+):
+    """Low-latency continuous receiver for Gemini 4 Live Translate.
+
+    Streams valid 24 kHz translated PCM straight to playback without waiting on
+    asynchronous transcript packets, and never tears down the socket on isolated
+    input language-tag jitter.
+    """
     mine = leg == 'me'
     original = translated = ''
-    last_text = last_audio = pending_since = rotate_by = None
-    source_ok = target_ok = dropped = played = False
-    pending = bytearray()
+    last_text = last_audio = rotate_by = None
+    heard_audio = False
+    bad_streak = 0
 
     def show(final):
         nonlocal original, translated
-        if source_ok and (original or translated):
-            if mine:
-                caption(leg, simplify(original), translated, final)
-            else:
-                caption(leg, original, simplify(translated), final)
+        if original.strip() or translated.strip():
+            disp_src = simplify(original) if mine else original
+            disp_dst = translated if mine else simplify(translated)
+            caption(leg, disp_src, disp_dst, final)
+            if final and on_final and disp_src.strip() and disp_dst.strip():
+                on_final(leg, disp_src, disp_dst)
         if final:
             original = translated = ''
-
-    def discard(reason):
-        nonlocal dropped
-        pending.clear()
-        if not dropped and on_gap:
-            on_gap(reason)
-        dropped = True
-
-    def finish_turn():
-        nonlocal source_ok, target_ok, last_text, last_audio, pending_since, dropped, played
-        show(True)
-        if mine and (pending or (source_ok and not played)):
-            discard('本句没有完整的英文译音，请重说。')
-        source_ok = target_ok = dropped = played = False
-        last_text = last_audio = pending_since = None
 
     try:
         while True:
@@ -230,38 +290,32 @@ async def _receive(ws, leg, caption, play, *, on_gap=None, on_interrupt=None, on
             except TimeoutError:
                 raw = None
             now = time.monotonic()
-            if pending and now - pending_since > _PENDING_SECONDS:
-                discard('英文确认超时，已跳过本句译音，请重说。')
-            # A caption may be final while audio for that same turn is still arriving.
-            if active:
-                quiet = 1.8 if target_ok and (not mine or played) else 4.0
-                if now - max(t for t in (last_text, last_audio) if t is not None) >= quiet:
-                    finish_turn()
-                elif source_ok and translated and now - last_text >= 1.8:
-                    show(True)
+            if last_text is not None and now - last_text >= 1.6:
+                show(True)
+                last_text = None
+            if last_audio is not None and now - last_audio >= 1.8:
+                last_audio = None
+                heard_audio = False
+                if on_turn_boundary:
+                    on_turn_boundary()
             if rotate_by is not None and (now >= rotate_by or (last_text is None and last_audio is None)):
                 if last_text is not None or last_audio is not None:
-                    discard('连接切换时译音可能不完整，请重说。' if mine else '连接切换时字幕可能不完整。')
+                    show(True)
+                    if on_gap:
+                        on_gap('连接切换中，如刚有发言请确认对方已听到。' if mine else '连接切换中。')
                 return
             if raw is None:
                 continue
             event = json.loads(raw)
             if event.get('error'):
                 raise CallError('Gemini 返回错误，已停止。请检查模型权限和可用余额。')
-            if on_resume and 'sessionResumptionUpdate' in event:
-                update = event['sessionResumptionUpdate']
-                handle = update.get('newHandle') if update.get('resumable') is True else None
-                on_resume(handle if isinstance(handle, str) and handle else None)
             if 'goAway' in event:
-                # Live Translate rotates its transport itself. For an announced close,
-                # finish the current turn if possible, leaving time for the next handshake.
                 try:
                     left = float(str(event['goAway'].get('timeLeft', '')).removesuffix('s'))
                 except ValueError:
                     left = 0
                 if left <= 3 or (last_text is None and last_audio is None):
-                    if pending:
-                        discard('连接切换时译音未送出，请重说。')
+                    show(True)
                     return
                 rotate_by = now + min(left - 3, 8)
                 continue
@@ -269,88 +323,179 @@ async def _receive(ws, leg, caption, play, *, on_gap=None, on_interrupt=None, on
             if not message:
                 continue
             if message.get('interrupted'):
-                if mine:
-                    if on_interrupt:
-                        on_interrupt()
-                    discard('译音被中断，请重说。')
-                finish_turn()
+                if mine and on_interrupt:
+                    on_interrupt()
+                if on_turn_boundary:
+                    on_turn_boundary()
+                show(True)
+                last_text = last_audio = None
+                heard_audio = False
                 continue
-            src = message.get('inputTranscription', {})
-            dst = message.get('outputTranscription', {})
-            if not _matches(src, mine) or not _matches(dst, not mine):
-                raise _LanguageMismatch
+
+            src = message.get('inputTranscription') or {}
+            dst = message.get('outputTranscription') or {}
+            bad_output = bool(dst) and not _output_ok(dst, not mine)
+            if bad_output:
+                bad_streak += 1
+                if bad_streak >= 5:
+                    raise _StreamDegraded
+                continue
+            if dst.get('text'):
+                bad_streak = 0
+
             source, target = src.get('text', ''), dst.get('text', '')
-            # After a soft caption boundary, only the audio tail may reuse the
-            # old language checks. A new utterance needs its own confirmation.
-            if source.strip() and source_ok and not original.strip():
-                finish_turn()
-            original += source
-            if src.get('languageCode') and original.strip():
-                source_ok |= not mine or any('\u3400' <= ch <= '\u9fff' or ch.isdigit() for ch in original)
-            if original.strip() or source_ok:
-                translated += target
-                target_ok |= bool(dst.get('languageCode') and translated.strip())
-            if source or target:
+            if source:
+                # Fresh speech from the user ends any one-shot interrupt suppression on the prior turn.
+                if on_turn_boundary:
+                    on_turn_boundary()
+                original += source
                 last_text = now
+            if target:
+                translated += target
+                last_text = now
+
             if mine:
+                suppressed = bool(should_suppress and should_suppress())
                 for part in message.get('modelTurn', {}).get('parts', ()):
-                    data = part.get('inlineData', {})
+                    data = part.get('inlineData') or {}
                     if not data.get('data'):
                         continue
                     if data.get('mimeType', '').replace(' ', '') != 'audio/pcm;rate=24000':
                         raise CallError('译音格式发生变化，已停止外发。')
-                    if not (original.strip() or source_ok):
-                        # An unanchored packet must not be queued for (or cancel) the next speaker turn.
-                        if last_audio is None and on_gap:
-                            on_gap('已跳过来源未确认的音频，若刚才有发言请重说。')
-                        last_audio = now
-                        continue
-                    last_audio = now
-                    if dropped:
-                        continue
                     pcm = base64.b64decode(data['data'], validate=True)
-                    if not pending:
-                        pending_since = now
-                    if not (source_ok and target_ok) and len(pending) + len(pcm) > _PCM_PER_SECOND * _PENDING_SECONDS:
-                        discard('英文译音等待过长，已跳过本句，请重说。')
-                    else:
-                        pending.extend(pcm)
-                if pending and source_ok and target_ok:
-                    if play(bytes(pending)) is False:
-                        discard('译音播放积压，本句可能不完整，请重说。')
-                    else:
-                        played = True
-                    pending.clear()
+                    if not heard_audio and _is_leading_click(pcm):
+                        continue
+                    if len(pcm) % 2:
+                        pcm = pcm[:-1]
+                    if not pcm:
+                        continue
+                    heard_audio = True
+                    last_audio = now
+                    if suppressed:
+                        continue
+                    if play(pcm) is False and on_gap:
+                        on_gap('译音缓冲已满，已自动快进以保持同步。')
+
             if message.get('turnComplete'):
-                finish_turn()
+                show(True)
+                last_text = last_audio = None
+                heard_audio = False
+                if on_turn_boundary:
+                    on_turn_boundary()
                 if rotate_by is not None:
                     return
             elif source or target:
-                split = len(original) + len(translated) > 900 or (
-                    len(translated) > 120 and translated.rstrip().endswith(('.', '?', '!', '。', '？', '！')))
+                split = len(original) + len(translated) > 360 or (
+                    len(translated) >= 60 and translated.rstrip().endswith(('.', '?', '!', '。', '？', '！')))
                 show(split)
     finally:
         show(True)
+
+
+# Backward-compatible alias for tests/audition helpers that import _receive directly.
+_receive = _receive_s2s
+
+
+_SENTENCE_BOUNDARY = re.compile(r'([。？！?!]|\.(?=\s|$))')
+_CLAUSE_BOUNDARY = re.compile(r'([，,;；])')
+_SKIP_AFTER_SLICE = ' \t\r\n,.;:!?，。！？；：、'
+
+
+def _content_len(text: str) -> int:
+    return sum(1 for c in text if c.isalnum())
+
+
+def _slice_after_content(text: str, count: int) -> str:
+    """Slice text immediately after `count` alphanumeric/CJK chars, immune to space/punctuation drift."""
+    if count <= 0:
+        return text.strip()
+    seen = 0
+    pos = 0
+    for i, ch in enumerate(text):
+        if ch.isalnum():
+            seen += 1
+            if seen == count:
+                pos = i + 1
+                break
+    else:
+        return ''
+    while pos < len(text) and text[pos] in _SKIP_AFTER_SLICE:
+        pos += 1
+    return text[pos:].strip()
+
+
+class _ClauseTracker:
+    """Tracks committed prefix in content-character space so interim vs final punctuation never drops words."""
+
+    def __init__(self, *, allow_comma_split: bool = False):
+        self.allow_comma_split = allow_comma_split
+        self.committed = 0
+
+    def reset(self):
+        self.committed = 0
+
+    def check_interim(self, interim_text: str) -> tuple[str, str]:
+        """Return (early_clause_to_dispatch, remaining_live_draft)."""
+        tail = _slice_after_content(interim_text, self.committed)
+        if not tail:
+            return '', ''
+        match = _SENTENCE_BOUNDARY.search(tail)
+        if match:
+            head = tail[:match.end()].strip()
+            rest = tail[match.end():].strip()
+            if _content_len(head) >= 8 and _content_len(rest) >= 3:
+                self.committed += _content_len(head)
+                return head, rest
+        if self.allow_comma_split:
+            for match in _CLAUSE_BOUNDARY.finditer(tail):
+                head = tail[:match.end()].strip()
+                rest = tail[match.end():].strip()
+                if _content_len(head) >= 14 and _content_len(rest) >= 4:
+                    self.committed += _content_len(head)
+                    return head, rest
+        return '', tail
+
+    def consume_final(self, final_text: str) -> str:
+        remainder = _slice_after_content(final_text, self.committed)
+        self.committed = 0
+        return remainder
 
 
 class Call:
     def __init__(self, options, status, caption, glossary=None, *, routes=None):
         self.glossary = glossary
         self.options = options
+        self.settings = Settings(
+            voice=options.get('voice', DEFAULT_VOICE),
+            engine=options.get('engine', DEFAULT_ENGINE),
+            context=options.get('context', ''),
+            cloned_voice_id=options.get('cloned_voice_id', ''),
+            cloned_voice_name=options.get('cloned_voice_name', ''),
+        ).normalized()
         self.status, self.caption, self.routes = status, caption, routes
         self.connected_once = set()
         self.started = False
         self.duplex = options['mic'] is not None
         self.lock = threading.Lock()
+        self._play_lock = threading.Lock()
         self.stopping = False
         self.muted = False
         self.generation = 0
+        self.outgoing_flush_gen = 0
+        self._s2s_suppressed_gen = -1
+        self._active_tts_client = None
         self.problem = ''
         self.audio = None
         self.loop = None
         self.changed = asyncio.Event()
         self.inboxes = {}
         self.ready = False
+        self._dialogue = deque(maxlen=12)
+        self._tempo = TempoCatchup()
+        self._dsp = {
+            'me': AudioPreprocessor(enable_denoise=True, enable_agc=True, enable_gate=True),
+            'them': AudioPreprocessor(enable_denoise=False, enable_agc=True, enable_gate=False),
+        }
 
     def stop(self, reason=''):
         with self.lock:
@@ -358,10 +503,16 @@ class Call:
                 return
             self.stopping = True
             self.problem = reason
+            self.outgoing_flush_gen += 1
+            tts_client = self._active_tts_client
             if self.audio:
                 self.audio.clear()
             if self.loop:
                 self.loop.call_soon_threadsafe(self.changed.set)
+        with self._play_lock:
+            self._tempo.reset()
+        if tts_client is not None:
+            tts_client.close()
 
     def mute(self, muted):
         # Invalidate the entire sending session, not just its current playback queue.
@@ -370,35 +521,115 @@ class Call:
                 return
             self.muted = muted
             self.generation += 1
+            self.outgoing_flush_gen += 1
+            self._s2s_suppressed_gen = -1
+            tts_client = self._active_tts_client
             self.inboxes.pop('me', None)
             self.connected_once.discard('me')
+            self._dsp['me'].reset()
             if self.audio:
                 self.audio.clear()
             if self.loop:
                 self.loop.call_soon_threadsafe(self.changed.set)
+        with self._play_lock:
+            self._tempo.reset()
+        if tts_client is not None:
+            tts_client.close()
+
+    def interrupt_outgoing(self) -> bool:
+        """Immediately silence queued & in-flight outgoing English speech without muting or reconnecting."""
+        with self.lock:
+            if self.stopping or not self.duplex:
+                return False
+            self.outgoing_flush_gen += 1
+            self._s2s_suppressed_gen = self.outgoing_flush_gen
+            tts_client = self._active_tts_client
+            if self.audio:
+                self.audio.clear()
+            loop = self.loop
+        with self._play_lock:
+            self._tempo.reset()
+        if tts_client is not None:
+            tts_client.close()
+        if loop is not None:
+            loop.call_soon_threadsafe(self._status, '已打断当前译音，可继续随时发言。')
+        return True
+
+    def _record_turn(self, leg: str, src: str, dst: str) -> None:
+        s, t = (src or '').strip(), (dst or '').strip()
+        if not s or not t:
+            return
+        speaker = 'Me' if leg == 'me' else 'Other party'
+        with self.lock:
+            self._dialogue.append((speaker, s, t))
+
+    def _snapshot_dialogue(self) -> list[tuple[str, str, str]]:
+        with self.lock:
+            return list(self._dialogue)[-8:]
+
+    def _clear_s2s_suppression(self) -> None:
+        with self.lock:
+            self._s2s_suppressed_gen = -1
+
+    def _s2s_is_suppressed(self) -> bool:
+        with self.lock:
+            return self._s2s_suppressed_gen == self.outgoing_flush_gen and self._s2s_suppressed_gen > 0
 
     def _capture(self, leg, pcm):
         with self.lock:
             if self.stopping or (leg == 'me' and self.muted):
                 return
             q = self.inboxes.get(leg)
-            if q is not None:
-                self.loop.call_soon_threadsafe(self._enqueue, q, time.monotonic(), pcm)
+            if q is None:
+                return
+            chunks = self._dsp[leg].process(pcm)
+            if not chunks:
+                return
+            now = time.monotonic()
+            for chunk in chunks:
+                self.loop.call_soon_threadsafe(self._enqueue, q, now, chunk)
 
     def _enqueue(self, q, stamp, pcm):
         if q not in self.inboxes.values():
             return
         if q.full():
-            self.stop('网络发送跟不上会议，已停止，请重新连接。')
-        else:
-            q.put_nowait((stamp, pcm))
+            try:
+                q.get_nowait()  # Drop oldest frame on transient network jitter instead of killing call.
+            except asyncio.QueueEmpty:
+                pass
+        q.put_nowait((stamp, pcm))
 
-    def _play(self, generation, pcm):
+    @staticmethod
+    def _catchup_speed(queued_seconds: float) -> float:
+        if queued_seconds <= 3.0:
+            return 1.0
+        if queued_seconds <= 6.0:
+            return 1.08
+        if queued_seconds <= 10.0:
+            return 1.14
+        return 1.20
+
+    def _play(self, generation, pcm, *, flush_gen=None):
         with self.lock:
-            if not self.stopping and not self.muted and generation == self.generation:
-                if self.audio.play(pcm) is False:
-                    self.audio.clear()
-                    return False
+            if self.stopping or self.muted or generation != self.generation:
+                return None
+            if flush_gen is not None and flush_gen != self.outgoing_flush_gen:
+                return None
+            audio = self.audio
+        if audio is None:
+            return None
+        queued = audio.queued_seconds() if hasattr(audio, 'queued_seconds') else 0.0
+        speed = self._catchup_speed(queued)
+        with self._play_lock:
+            processed = self._tempo.process(pcm, speed)
+        if not processed:
+            return None
+        with self.lock:
+            if self.stopping or self.muted or generation != self.generation:
+                return None
+            if flush_gen is not None and flush_gen != self.outgoing_flush_gen:
+                return None
+            return audio.play(processed)
 
     def _status(self, warning=''):
         if self.stopping:
@@ -420,46 +651,57 @@ class Call:
         if self.routes:
             self.routes(incoming, outgoing, warning)
 
+    def _active_leg(self, leg, generation) -> bool:
+        if self.stopping:
+            return False
+        if leg == 'me' and (self.muted or self.generation != generation):
+            return False
+        return True
+
     async def _leg(self, leg, generation, key):
+        use_cascade = (leg == 'them') or (leg == 'me' and self.settings.engine == 'smart')
+        if use_cascade:
+            await self._run_cascade_leg(leg, generation, key)
+        else:
+            await self._run_s2s_leg(leg, generation, key)
+
+    async def _run_s2s_leg(self, leg, generation, key):
         mine = leg == 'me'
-        failures = mismatches = 0
-        handle = None
+        failures = 0
         recovered = ''
 
-        def caption(side, source, text, final):
-            nonlocal mismatches
-            if source.strip() and text.strip():
-                mismatches = 0
-            self.caption(side, source, text, final)
-
-        def update_handle(value):
-            nonlocal handle
-            handle = value
-
         def gap(message):
-            if not mine or (not self.muted and self.generation == generation):
+            if self._active_leg(leg, generation):
                 self._status(message)
 
-        while not self.stopping:
+        while self._active_leg(leg, generation):
             started = time.monotonic()
-            # Handles never cross directions or mute generations. Try each only once.
-            resume, handle = handle, None
-            opened = rotating = False
+            rotating = False
             try:
-                async with _session(key, leg, self.glossary, resume) as ws:
-                    opened = True
-                    q = asyncio.Queue(maxsize=30)
+                async with _session(
+                    key, leg, self.glossary,
+                    voice=self.settings.voice, meeting_context=self.settings.context,
+                ) as ws:
+                    q = asyncio.Queue(maxsize=25)
                     with self.lock:
-                        if self.stopping or (mine and self.generation != generation):
+                        if not self._active_leg(leg, generation):
                             return
                         self.inboxes[leg] = q
                         self.connected_once.add(leg)
                     self._status(recovered)
                     recovered = ''
                     tx = asyncio.create_task(_send(ws, q))
-                    rx = asyncio.create_task(_receive(
-                        ws, leg, caption, lambda pcm: self._play(generation, pcm),
-                        on_gap=gap, on_interrupt=self.audio.clear, on_resume=update_handle))
+                    def on_server_interrupt():
+                        with self._play_lock:
+                            self._tempo.reset()
+                        self.audio.clear()
+                    rx = asyncio.create_task(_receive_s2s(
+                        ws, leg, self.caption, lambda pcm: self._play(generation, pcm),
+                        on_gap=gap, on_interrupt=on_server_interrupt,
+                        should_suppress=self._s2s_is_suppressed if mine else None,
+                        on_turn_boundary=self._clear_s2s_suppression if mine else None,
+                        on_final=self._record_turn,
+                    ))
                     try:
                         done, _ = await asyncio.wait([tx, rx], return_when=asyncio.FIRST_COMPLETED)
                         for task in done:
@@ -470,29 +712,22 @@ class Call:
                             self.inboxes.pop(leg, None)
                             if mine and not rotating:
                                 self.audio.clear()
-                        # Never replay queued speech into a replacement session.
                         tx.cancel()
                         rx.cancel()
-                        if not self.stopping and (not mine or generation == self.generation):
+                        if self._active_leg(leg, generation):
                             self._status()
                         await asyncio.gather(tx, rx, return_exceptions=True)
-            except _LanguageMismatch:
-                handle = None
-                mismatches += 1
-                if mismatches > 3:
-                    raise CallError('连续多次识别到错误语种，已停止。请检查麦克风和会议来源。') from None
-                gap('我的麦克风只接收普通话，请重说。' if mine else '已跳过非英语内容，正在恢复字幕。')
-                await asyncio.sleep(.35 * mismatches)
+            except _StreamDegraded:
+                gap('检测到异常输出，正在自动重建通道…')
+                await asyncio.sleep(.3)
                 continue
             except InvalidStatus as exc:
-                if not (resume and not opened and exc.response.status_code == 400):
-                    raise CallError(f'Gemini 拒绝连接（HTTP {exc.response.status_code}），请核对额度和网络。') from None
+                raise CallError(f'Gemini 拒绝连接（HTTP {exc.response.status_code}），请核对额度和网络。') from None
             except CallError:
-                if not resume or opened:
-                    raise
-            except (OSError, ConnectionClosed, InvalidHandshake):
+                raise
+            except (OSError, ConnectionClosed, InvalidHandshake, TimeoutError):
                 pass
-            if self.stopping or (mine and generation != self.generation):
+            if not self._active_leg(leg, generation):
                 return
             if leg in self.connected_once:
                 recovered = ('英文译音已恢复。重连期间若有发言，请重说。' if mine else
@@ -500,17 +735,219 @@ class Call:
             if time.monotonic() - started > 60:
                 failures = 0
             failures += 1
-            if failures > 3:
+            if failures > 4:
                 raise CallError('Gemini 连接中断，已停止。请检查网络和额度。')
             self._status()
-            if not rotating and not (resume and not opened):
+            if not rotating:
                 await asyncio.sleep(.5 * failures)
+
+    async def _run_cascade_leg(self, leg, generation, key):
+        """High-accuracy pipeline: Transcribe Live 1 -> 3.5-flash-lite -> (optional) 3.8-flash-lite-tts."""
+        mine = leg == 'me'
+        direction = 'zh2en' if mine else 'en2zh'
+        tts_voice = self.settings.tts_voice()
+        loop = asyncio.get_running_loop()
+
+        clause_q = asyncio.Queue(maxsize=32)
+        tts_q = asyncio.Queue(maxsize=32) if mine else None
+        translating = False
+
+        llm_client = KeepAliveClient()
+        tts_client = KeepAliveClient() if mine else None
+        if mine:
+            with self.lock:
+                self._active_tts_client = tts_client
+
+        def cancelled():
+            return not self._active_leg(leg, generation)
+
+        def gap(message):
+            if self._active_leg(leg, generation):
+                self._status(message)
+
+        async def llm_worker():
+            nonlocal translating
+            while not cancelled():
+                try:
+                    item = await clause_q.get()
+                except asyncio.CancelledError:
+                    return
+                if item is None:
+                    return
+                item_gen, source_text = item
+                if mine and item_gen != self.outgoing_flush_gen:
+                    continue
+                display_src = simplify(source_text) if mine else source_text
+                translating = True
+                try:
+                    def on_partial(partial_text):
+                        if not cancelled() and (not mine or item_gen == self.outgoing_flush_gen):
+                            disp = partial_text if mine else simplify(partial_text)
+                            loop.call_soon_threadsafe(self.caption, leg, display_src, disp, False)
+
+                    translated = await loop.run_in_executor(
+                        None,
+                        lambda s=source_text, h=self._snapshot_dialogue(), g=item_gen: translate_text(
+                            llm_client, key, s, direction=direction, glossary=self.glossary,
+                            meeting_context=self.settings.context, history=h,
+                            on_partial=None if mine else on_partial,
+                            cancel=(lambda: cancelled() or (mine and self.outgoing_flush_gen != g)),
+                        ),
+                    )
+                except StreamError as exc:
+                    gap(str(exc))
+                    continue
+                finally:
+                    translating = False
+                if cancelled() or not translated or (mine and item_gen != self.outgoing_flush_gen):
+                    continue
+                final_tr = translated if mine else simplify(translated)
+                self._record_turn(leg, display_src, final_tr)
+                self.caption(leg, display_src, final_tr, True)
+                if mine and tts_q is not None:
+                    await tts_q.put((item_gen, final_tr))
+
+        async def tts_worker():
+            while not cancelled():
+                try:
+                    item = await tts_q.get()
+                except asyncio.CancelledError:
+                    return
+                if item is None:
+                    return
+                item_gen, en_text = item
+                if item_gen != self.outgoing_flush_gen:
+                    continue
+                try:
+                    def deliver(pcm, g=item_gen):
+                        if not cancelled() and self.outgoing_flush_gen == g:
+                            if self._play(generation, pcm, flush_gen=g) is False:
+                                loop.call_soon_threadsafe(gap, '译音缓冲已满，已自动快进以保持同步。')
+
+                    await loop.run_in_executor(
+                        None,
+                        lambda t=en_text, g=item_gen: synthesize_speech(
+                            tts_client, key, t, voice=tts_voice, on_chunk=lambda p: deliver(p, g),
+                            cancel=lambda: cancelled() or self.outgoing_flush_gen != g,
+                        ),
+                    )
+                except StreamError as exc:
+                    if self.outgoing_flush_gen == item_gen:
+                        gap(str(exc))
+
+        workers = [asyncio.create_task(llm_worker())]
+        if mine:
+            workers.append(asyncio.create_task(tts_worker()))
+
+        failures = 0
+        recovered = ''
+        try:
+            while self._active_leg(leg, generation):
+                started = time.monotonic()
+                rotating = False
+                tracker = _ClauseTracker(allow_comma_split=mine)
+                try:
+                    async with _transcribe_session(key, leg, self.glossary) as ws:
+                        q = asyncio.Queue(maxsize=25)
+                        with self.lock:
+                            if not self._active_leg(leg, generation):
+                                return
+                            self.inboxes[leg] = q
+                            self.connected_once.add(leg)
+                        self._status(recovered)
+                        recovered = ''
+                        tx = asyncio.create_task(_send(ws, q))
+
+                        async def rx_transcribe():
+                            rotate_by = started + _TRANSCRIBE_ROTATE_SECONDS
+                            last_interim = None
+                            while True:
+                                wait_s = 0.4 if (last_interim is not None or time.monotonic() >= rotate_by - 5) else 2.0
+                                try:
+                                    raw = await asyncio.wait_for(ws.recv(), wait_s)
+                                except TimeoutError:
+                                    now = time.monotonic()
+                                    if now >= rotate_by and (last_interim is None or now - last_interim >= 1.2):
+                                        return  # Proactive rotation well before 10-minute server cap.
+                                    continue
+                                event = json.loads(raw)
+                                if event.get('error'):
+                                    raise CallError('Gemini 识别服务返回错误，已停止。请检查额度和权限。')
+                                if 'goAway' in event:
+                                    return
+                                sc = event.get('serverContent') or {}
+                                iit = sc.get('interimInputTranscription') or {}
+                                if iit.get('text'):
+                                    last_interim = time.monotonic()
+                                    early, draft = tracker.check_interim(iit['text'])
+                                    if early:
+                                        await clause_q.put((self.outgoing_flush_gen, early))
+                                    if draft and not translating and clause_q.empty():
+                                        shown = simplify(draft) if mine else draft
+                                        self.caption(leg, shown, '', False)
+                                it = sc.get('inputTranscription') or {}
+                                if it.get('text'):
+                                    last_interim = None
+                                    tail = tracker.consume_final(it['text'])
+                                    if tail:
+                                        await clause_q.put((self.outgoing_flush_gen, tail))
+                                    if time.monotonic() >= rotate_by:
+                                        return
+
+                        rx = asyncio.create_task(rx_transcribe())
+                        try:
+                            done, _ = await asyncio.wait([tx, rx], return_when=asyncio.FIRST_COMPLETED)
+                            for task in done:
+                                task.result()
+                            rotating = rx in done
+                        finally:
+                            with self.lock:
+                                self.inboxes.pop(leg, None)
+                            tx.cancel()
+                            rx.cancel()
+                            if self._active_leg(leg, generation) and not rotating:
+                                self._status()
+                            await asyncio.gather(tx, rx, return_exceptions=True)
+                except InvalidStatus as exc:
+                    raise CallError(f'Gemini 拒绝连接（HTTP {exc.response.status_code}），请核对额度和网络。') from None
+                except CallError:
+                    raise
+                except (OSError, ConnectionClosed, InvalidHandshake, TimeoutError):
+                    pass
+                if not self._active_leg(leg, generation):
+                    return
+                if not rotating and leg in self.connected_once:
+                    recovered = ('英文译音已恢复。重连期间若有发言，请重说。' if mine else
+                                 '对方字幕已恢复，重连期间可能有遗漏。')
+                if time.monotonic() - started > 60:
+                    failures = 0
+                if not rotating:
+                    failures += 1
+                    if failures > 4:
+                        raise CallError('Gemini 连接中断，已停止。请检查网络和额度。')
+                    self._status()
+                    await asyncio.sleep(.5 * failures)
+        finally:
+            if mine:
+                with self.lock:
+                    if self._active_tts_client is tts_client:
+                        self._active_tts_client = None
+            llm_client.close()
+            if tts_client is not None:
+                tts_client.close()
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
 
     async def run(self):
         key = _credential()
         self.loop = asyncio.get_running_loop()
-        self.audio = AudioIO(**self.options, on_mic=lambda b: self._capture('me', b),
-                             on_remote=lambda b: self._capture('them', b), on_error=self.stop)
+        self.audio = AudioIO(
+            mic=self.options['mic'], meeting=self.options['meeting'], cable=self.options['cable'],
+            on_mic=lambda b: self._capture('me', b),
+            on_remote=lambda b: self._capture('them', b),
+            on_error=self.stop,
+        )
         tasks = set()
         try:
             if self.stopping:

@@ -175,6 +175,12 @@ class AudioIO:
                     raise ValueError('译音采样数据不完整。')
                 return bridge.play(self._hardware, pcm)
 
+    def queued_seconds(self) -> float:
+        with self._lock:
+            if self._hardware and not self._stop.is_set() and hasattr(bridge, 'queued_bytes'):
+                return bridge.queued_bytes(self._hardware) / 48000.0
+            return 0.0
+
     def clear(self):
         with self._lock:
             if self._hardware:

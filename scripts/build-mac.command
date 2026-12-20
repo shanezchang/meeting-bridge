@@ -37,8 +37,10 @@ xcrun --sdk macosx clang -dynamiclib -arch arm64 -mmacosx-version-min=14.0 \
 
 uv sync --locked --group build
 uv run --locked --group build python -E -s -B -X utf8 -m unittest -v \
-    tests.test_mac tests.test_live.TestCalls tests.test_live.StreamTimingTests \
-    tests.test_audition tests.test_hotkey tests.test_overlay tests.test_preflight
+    tests.test_mac tests.test_dsp tests.test_verify tests.test_prefs \
+    tests.test_live.SetupAndClauseTrackerTests tests.test_live.TestCalls tests.test_live.StreamTimingTests \
+    tests.test_audition tests.test_hotkey tests.test_overlay tests.test_preflight \
+    tests.test_voice_clone tests.test_onboarding
 uv run --locked --group build python -I -B -X utf8 -m PyInstaller --workpath "$work" --distpath "$dest" "$root/packaging/Duologue.spec"
 app="$dest/Duologue.app"
 # Keep a stable designated requirement across rebuilds so macOS TCC grants and

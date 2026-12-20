@@ -27,9 +27,10 @@ class GlossaryTests(unittest.TestCase):
             config = json.loads(live._setup(leg, book))['setup']
             self.assertEqual(config['inputAudioTranscription']['customVocabulary'], names)
             instruction = config['systemInstruction']['parts'][0]['text']
-            self.assertIn(json.dumps(names), instruction)
+            for name in names:
+                self.assertIn(json.dumps(name), instruction)
             self.assertEqual(instruction.count('Blueport'), 1)
-            self.assertNotIn('preferred translation', instruction)
+            self.assertNotIn('preferred translations', instruction)
         self.assertEqual(Term.from_words('Blueport', 'blueport').fields, ('Blueport', ''))
 
     def test_directional_words_and_data_escaping(self):
@@ -38,8 +39,7 @@ class GlossaryTests(unittest.TestCase):
             setup = json.loads(live._setup(leg, book))['setup']
             self.assertEqual(setup['inputAudioTranscription']['customVocabulary'], words)
             text = setup['systemInstruction']['parts'][0]['text']
-            self.assertIn('Never answer a question', text)
-            self.assertIn('["Northlight"]', text)
+            self.assertIn('"Northlight"', text)
             self.assertIn('Blue \\"Port\\" Labs', text)
         self.assertEqual(Glossary([Term(zh='海盐')]).hints('them'), ([], ''))
 
@@ -154,6 +154,47 @@ class WindowsGlossaryMigrationTests(unittest.TestCase):
         with patch.object(Path, 'rename', concurrent_save):
             self.assertEqual(Glossary.load(self.path).terms, winner.terms)
         self.assertEqual(Glossary.load(self.path).terms, winner.terms)
+
+    def test_scene_groups_and_portable_encrypted_roundtrip_and_merge(self):
+        book = Glossary([
+            Term('起订量', 'MOQ', True, '外贸报价'),
+            Term(en='Northlight', enabled=True, group='产品'),
+            Term('样品', 'sample', False, '通用'),
+        ])
+        self.assertEqual(book.groups, ('外贸报价', '产品'))
+        self.assertEqual(book.terms[2].group, '')  # 通用 normalizes to default empty group
+
+        with self.assertRaises(ValueError):
+            book.export_portable('123')
+
+        blob = book.export_portable('sync-pass-2026')
+        self.assertTrue(blob.startswith(b'DLG1'))
+        self.assertNotIn(b'Northlight', blob)
+        restored = Glossary.import_portable(blob, 'sync-pass-2026')
+        self.assertEqual(restored.terms, book.terms)
+
+        # Wrong passphrase or tampered byte fails MAC verification cleanly.
+        with self.assertRaises(ValueError):
+            Glossary.import_portable(blob, 'wrong-pass')
+        tampered = bytearray(blob)
+        tampered[40] ^= 0xFF
+        with self.assertRaises(ValueError):
+            Glossary.import_portable(bytes(tampered), 'sync-pass-2026')
+
+        # Merge deduplicates case-insensitively and imports conflicting enabled terms disabled.
+        extra = Glossary([
+            Term(en='northlight', enabled=True, group='产品'),
+            Term('起订量', 'minimum order quantity', True, '外贸报价'),
+            Term(en='Blueport', enabled=True, group='客户'),
+        ])
+        merged, added = book.merge(extra)
+        self.assertEqual(added, 2)
+        self.assertEqual(len(merged.terms), 5)
+        conflict = next(t for t in merged.terms if t.en == 'minimum order quantity')
+        self.assertFalse(conflict.enabled)
+        blueport = next(t for t in merged.terms if t.en == 'Blueport')
+        self.assertTrue(blueport.enabled)
+        self.assertEqual(blueport.group, '客户')
 
 
 if __name__ == '__main__':

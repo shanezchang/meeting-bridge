@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# Update InstallerSha256 from v1.2.0 SHA256SUMS before submitting to microsoft/winget-pkgs.
+PackageIdentifier: shanezchang.Duologue
+PackageVersion: 1.2.0
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.22000.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: Duologue\Duologue.exe
+  PortableCommandAlias: duologue
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/shanezchang/meeting-bridge/releases/download/v1.2.0/Duologue-Windows-x64.zip
+  InstallerSha256: REPLACE_WITH_V1_2_0_WIN_ZIP_SHA256
+ManifestType: installer
+ManifestVersion: 1.6.0

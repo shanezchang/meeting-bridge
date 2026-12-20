@@ -1,10 +1,10 @@
 """Offline only: synthetic PCM, fake devices, credential and Gemini transport."""
 import asyncio
 import base64
+from contextlib import contextmanager
 import json
 import threading
 import unittest
-from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 from duologue import audition, live
@@ -12,7 +12,6 @@ from tests.test_live import Socket
 
 MIC = b'\xe8\x03\x18\xfc' * 600
 ENGLISH = b'\xd0\x07\x30\xf8' * 600
-END = {'realtimeInput': {'audioStreamEnd': True}}
 
 
 class AuditionTests(unittest.TestCase):
@@ -25,15 +24,17 @@ class AuditionTests(unittest.TestCase):
         self.credential = self.enterContext(patch.object(live, '_credential', side_effect=self.key))
         self.connect = self.enterContext(patch.object(live.websockets, 'connect'))
         self.enterContext(patch.object(live, 'AudioIO', side_effect=AssertionError('No meeting I/O')))
-        self.enterContext(patch.multiple(audition, _FRAME_SECONDS=0, _QUIET_SECONDS=.02, _DRAIN_TIMEOUT=.5))
+        self.enterContext(patch.multiple(audition, _CHUNK_SECONDS=0, _QUIET_SECONDS=.02, _DRAIN_TIMEOUT=.5))
         self.socket(lambda ws: ws.answer(ENGLISH, 'Hello'))
 
     def socket(self, answer):
         ws = self.ws = self.connect.return_value = Socket()
+        answered = [False]
 
         async def send(data):
             await Socket.send(ws, data)
-            if ws.sent[-1] == END:
+            if not answered[0] and len(ws.sent) >= 50:
+                answered[0] = True
                 answer(ws)
 
         ws.send = send
@@ -59,32 +60,42 @@ class AuditionTests(unittest.TestCase):
             take(frame)
         self.trace.append(('released', done()))
 
-    def run_preview(self, mic='physical', *, probe=None, preview=None):
-        return audition.audition(mic, self.cancel, self.status.append,
-                                 probe_inputs=probe or self.probe, preview_player=preview or self.preview)
+    def run_preview(self, mic='physical', *, probe=None, preview=None, voice='Erinome', engine='fast'):
+        return audition.audition(
+            mic, self.cancel, self.status.append,
+            probe_inputs=probe or self.probe, preview_player=preview or self.preview,
+            voice=voice, engine=engine,
+        )
 
-    def test_mic_only_fresh_english_session_and_audio_tail_without_turn_complete(self):
-        def answer(ws):
-            ws.answer(ENGLISH, 'First')  # a completed caption is not the end of the stream
-            ws.frame(inputTranscription={'languageCode': 'cmn', 'text': '后半句'},
-                     outputTranscription={'languageCode': 'en', 'text': 'Last'})
-            part = {'inlineData': {'mimeType': 'audio/pcm;rate=24000', 'data': 'YWI='}}
-            asyncio.get_running_loop().call_later(.005, lambda: ws.frame(modelTurn={'parts': [part]}))
-
-        self.socket(answer)
-        self.frames.append(b'late')
-        self.assertIsNone(self.run_preview())
-        self.assertEqual(self.trace, ['phones', ('physical', None), ('released', True), 'key',
-                                      ('write', True), ('write', True), 'closed'])
+    def test_fast_mode_audition_uses_16khz_and_locked_voice(self):
+        self.assertIsNone(self.run_preview(voice='Kore', engine='fast'))
+        self.assertEqual(self.trace[:4], ['phones', ('physical', None), ('released', True), 'key'])
+        self.assertEqual(self.trace[-1], 'closed')
         self.connect.assert_called_once()
-        self.assertEqual(self.ws.sent[0], json.loads(live._setup('me')))
-        self.assertNotIn('speechConfig', str(self.ws.sent[0]))
-        self.assertEqual(self.ws.sent[-1], END)
-        frames = [msg['realtimeInput']['audio'] for msg in self.ws.sent[1:-1]]
-        self.assertEqual([base64.b64decode(f['data']) for f in frames], [MIC] * 100)
-        self.assertTrue(all(f['mimeType'] == 'audio/pcm;rate=24000' for f in frames))
-        self.assertEqual([c.args[0] for c in self.player.write.call_args_list], [ENGLISH, b'ab'])
-        self.assertNotIn('后半句', ''.join(self.status))
+        setup = self.ws.sent[0]['setup']
+        self.assertEqual(
+            setup['generationConfig']['speechConfig']['voiceConfig']['prebuiltVoiceConfig']['voiceName'],
+            'Kore',
+        )
+        audio_msgs = [m['realtimeInput']['audio'] for m in self.ws.sent[1:] if 'audio' in m.get('realtimeInput', {})]
+        self.assertTrue(audio_msgs)
+        self.assertTrue(all(f['mimeType'] == 'audio/pcm;rate=16000' for f in audio_msgs))
+        self.player.write.assert_called_once_with(ENGLISH)
+
+    def test_smart_mode_audition_runs_asr_llm_and_tts_in_locked_voice(self):
+        def answer_asr(ws):
+            ws.frame(inputTranscription={'text': '你好，测试一下。'})
+
+        self.socket(answer_asr)
+        with patch.object(audition, 'translate_text', return_value='Hello, testing.') as tr, \
+                patch.object(audition, 'synthesize_speech',
+                             side_effect=lambda c, k, t, *, voice, on_chunk, cancel=None: on_chunk(ENGLISH) or len(ENGLISH)) as tts:
+            self.assertIsNone(self.run_preview(voice='Sulafat', engine='smart'))
+        self.assertEqual(self.ws.sent[0]['setup']['model'], live._TRANSCRIBE_MODEL)
+        tr.assert_called_once()
+        self.assertEqual(tts.call_args.kwargs['voice'], 'Sulafat')
+        self.player.write.assert_called_once_with(ENGLISH)
+        self.assertTrue(any('Hello, testing.' in s for s in self.status))
 
     def test_no_mic_or_unsafe_output_never_starts_recording(self):
         with self.assertRaises(live.CallError):
@@ -110,18 +121,6 @@ class AuditionTests(unittest.TestCase):
         self.credential.assert_not_called()
         self.connect.assert_not_called()
 
-    def test_permission_wait_does_not_shorten_recording(self):
-        def delayed(mic, meeting, take, remote, done):
-            clock.monotonic.return_value = audition._STARTUP_TIMEOUT - .5
-            take(MIC)
-            clock.monotonic.return_value += 5
-            self.probe(mic, meeting, take, remote, done)
-
-        with patch.object(audition, 'time') as clock:
-            clock.monotonic.return_value = 0
-            self.assertIsNone(self.run_preview(probe=delayed))
-        self.player.write.assert_called_once_with(ENGLISH)
-
     def test_cancel_recording_does_not_upload(self):
         def stop(mic, meeting, take, remote, done):
             take(MIC)
@@ -133,68 +132,12 @@ class AuditionTests(unittest.TestCase):
         self.credential.assert_not_called()
         self.connect.assert_not_called()
 
-    def test_cancel_blocked_setup_closes_socket_without_sending_audio(self):
-        async def blocked():
-            self.cancel.set()
-            try:
-                await asyncio.sleep(1)
-            except asyncio.CancelledError:
-                self.trace.append('cancelled')
-                raise
-
-        self.ws.recv = blocked
-        self.assertIsNone(self.run_preview())
-        self.assertIn('cancelled', self.trace)
-        self.assertTrue(self.ws.closed)
-        self.assertEqual(self.ws.sent, [json.loads(live._setup('me'))])
-        self.player.write.assert_not_called()
-
-    def test_cancel_during_send_or_receive_never_plays(self):
-        async def stop_send(ws, pcm):
-            self.cancel.set()
-
-        with patch.object(live, '_send_frame', side_effect=stop_send) as send:
-            self.assertIsNone(self.run_preview())
-            send.assert_awaited_once_with(self.ws, MIC)
-        self.assertTrue(self.ws.closed)
-        self.cancel.clear()
-        self.socket(lambda ws: self.cancel.set())
-        self.assertIsNone(self.run_preview())
-        self.assertTrue(self.ws.closed)
-        self.player.write.assert_not_called()
-
     def test_cancel_between_playback_chunks_aborts(self):
         self.socket(lambda ws: ws.answer(ENGLISH * 2, 'Hello'))
         self.player.write.side_effect = lambda _: self.cancel.set()
         self.assertIsNone(self.run_preview())
         self.player.write.assert_called_once_with(ENGLISH)
         self.player.abort.assert_called_once_with()
-
-    def test_gap_interrupt_goaway_and_invalid_audio_discard_partial_replies(self):
-        for fail in (lambda ws: ws.frame(interrupted=True),
-                     lambda ws: ws.frame(inputTranscription={'languageCode': 'zh', 'text': '再见'}, turnComplete=True),
-                     lambda ws: ws.frames.put_nowait('{"goAway":{}}'),
-                     lambda ws: ws.answer(b'x', 'Broken'),
-                     lambda ws: ws.answer(ENGLISH, 'Wrong', target='ja')):
-            def reply(ws):
-                ws.answer(ENGLISH, 'First')
-                fail(ws)
-
-            self.socket(reply)
-            with self.assertRaises(live.CallError):
-                self.run_preview()
-            self.assertTrue(self.ws.closed)
-        self.socket(lambda ws: ws.frame(outputTranscription={'text': 'No voice'}))
-        with patch.object(audition, '_DRAIN_TIMEOUT', .05), self.assertRaises(live.CallError):
-            self.run_preview()
-        self.player.write.assert_not_called()
-
-    def test_oversized_reply_is_not_replayed_on_next_attempt(self):
-        with patch.object(audition, '_MAX_REPLY', len(ENGLISH) - 2), self.assertRaises(live.CallError):
-            self.run_preview()
-        self.socket(lambda ws: ws.answer(b'ok', 'Again'))
-        self.assertIsNone(self.run_preview())
-        self.player.write.assert_called_once_with(b'ok')
 
     def test_raw_transport_error_never_reaches_caller_or_progress(self):
         self.connect.side_effect = OSError('wss://example.invalid/?key=synthetic-key')

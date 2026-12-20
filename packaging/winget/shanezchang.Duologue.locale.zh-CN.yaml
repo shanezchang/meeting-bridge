@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+PackageIdentifier: shanezchang.Duologue
+PackageVersion: 1.2.0
+PackageLocale: zh-CN
+Publisher: Shane Chang
+PackageName: Duologue
+PackageUrl: https://duologue-meeting.vercel.app/zh/
+License: MIT
+ShortDescription: 本地零机器人中英会议同传桌面工具：15 秒本人声线克隆、0 毫秒数字币种核对与一键打断。
+Tags:
+- 会议同传
+- 实时翻译
+- 中英字幕
+- Gemini
+ManifestType: locale
+ManifestVersion: 1.6.0

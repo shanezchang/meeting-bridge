@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: shanezchang.Duologue
+PackageVersion: 1.2.0
+PackageLocale: en-US
+Publisher: Shane Chang
+PublisherUrl: https://github.com/shanezchang
+PublisherSupportUrl: https://github.com/shanezchang/meeting-bridge/issues
+PackageName: Duologue
+PackageUrl: https://duologue-meeting.vercel.app/
+License: MIT
+LicenseUrl: https://github.com/shanezchang/meeting-bridge/blob/main/LICENSE
+ShortDescription: Local Mandarin-English meeting interpreter with zero bots, 15s voice cloning, and 0 ms fact checks.
+Tags:
+- translation
+- interpreter
+- meeting
+- gemini
+- subtitles
+- audio
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
