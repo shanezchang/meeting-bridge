@@ -57,6 +57,7 @@ class WindowTests(unittest.TestCase):
     def setUp(self):
         self.settings_path = Path(self.enterContext(TemporaryDirectory())) / 'settings.json'
         self.enterContext(patch.object(main, 'SETTINGS_PATH', self.settings_path))
+        self.enterContext(patch.object(main, 'detect_os_lang', return_value='zh'))
         self.w = Window()
         self.w.setAttribute(Qt.WA_DontShowOnScreen)
         self.w.show()
@@ -104,6 +105,18 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w2.voice.currentData(), 'Kore')
         self.assertEqual(w2.engine.currentData(), 'smart')
         self.assertEqual(w2.lang, 'en')
+
+    def test_english_os_locale_auto_selects_english_ui(self):
+        self.enterContext(patch.object(main, 'devices', return_value=DEVICES))
+        self.enterContext(patch.object(main, 'credential_available', return_value=True))
+        self.enterContext(patch.object(main, 'detect_os_lang', return_value='en'))
+        terms = Path(self.enterContext(TemporaryDirectory())) / 'terms.dat'
+        ctl = main.Controller(self.w, terms, self.settings_path)
+        self.addCleanup(ctl.shutdown)
+        self.pump(lambda: ctl.scan is None)
+        self.assertEqual(self.w.lang, 'en')
+        self.assertIn('Auto Clone My Voice', self.w.tuning_summary.text())
+        self.assertEqual(self.w.duplex.text(), 'Two-way')
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows Credential Manager only')
     def test_first_key_is_private_and_refreshes_devices(self):

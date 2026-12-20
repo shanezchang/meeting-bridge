@@ -27,8 +27,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: >-
           uv run --locked --group build python -E -s -B -X utf8 -m unittest -v
-          tests.test_live.WindowsKeyTests tests.test_live.StreamTimingTests tests.test_live.TestCalls
+          tests.test_dsp tests.test_verify tests.test_prefs
+          tests.test_live.WindowsKeyTests tests.test_live.SetupAndClauseTrackerTests tests.test_live.StreamTimingTests tests.test_live.TestCalls
           tests.test_ui tests.test_glossary tests.test_overlay tests.test_hotkey tests.test_preflight tests.test_audition
+          tests.test_voice_clone tests.test_onboarding
       - name: Package release archive
         shell: pwsh
         run: |
